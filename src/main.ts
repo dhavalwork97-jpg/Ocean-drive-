@@ -228,11 +228,14 @@ spotRight.position.set(0.6, 0.62, -2.25);
 spotRight.target.position.set(0.6, -1.2, -20);
 playerGroup.add(spotLeft, spotLeft.target, spotRight, spotRight.target);
 
-const rimPink = new THREE.PointLight('#ff2a8a', 0, 5.2, 2);
-rimPink.position.set(-2.6, 1.8, 1.2);
-const rimCyan = new THREE.PointLight('#19c8ff', 0, 5.2, 2);
-rimCyan.position.set(2.6, 1.8, 1.2);
-playerGroup.add(rimPink, rimCyan);
+const rimPink = new THREE.PointLight('#ff2a8a', 0, 6.5, 1.5);
+rimPink.position.set(-2.35, 1.45, 2.35);
+const rimCyan = new THREE.PointLight('#19c8ff', 0, 6.5, 1.5);
+rimCyan.position.set(2.35, 1.45, 2.35);
+// Subtle chase-angle moonlight rim fill so dark metallic cars stay sculpted at Night
+const rearRimFill = new THREE.PointLight('#9cbcff', 0, 7.5, 1.35);
+rearRimFill.position.set(0, 2.35, 4.35);
+playerGroup.add(rimPink, rimCyan, rearRimFill);
 
 // Exhaust flames & 100% GPU tire spray/drift smoke + 3D parallax rain
 const puffTex = createSoftPuffTexture();
@@ -637,7 +640,8 @@ function updateWorld(): void {
     roadMesh.scale.x = trackParams.roadWidth / 16.0;
 
     spotLeft.intensity = spotRight.intensity = look.night ? 14 : 0;
-    rimPink.intensity = rimCyan.intensity = look.night ? 2.2 : 0;
+    rimPink.intensity = rimCyan.intensity = look.night ? 2.8 : look.rain > 0.5 ? 0.9 : 0;
+    rearRimFill.intensity = look.night ? 2.6 : look.rain > 0.5 ? 1.1 : 0;
     playerCar.headMaterials.forEach((mat) => {
       mat.emissiveIntensity = look.night ? 7.2 : look.rain > 0.5 ? 3.2 : 1.4;
     });
@@ -733,6 +737,7 @@ function updateWorld(): void {
     c.rig.headMaterials.forEach((hm) => (hm.emissiveIntensity = look.night ? 5.8 : look.rain > 0.5 ? 2.6 : 1.3));
   }
 
+  const activeInput = driven ? held : st.i > 0 ? (rec[st.i - 1] ?? 0) : 0;
   audio.updateContinuous({
     speed: st.v,
     accel: st.a,
@@ -743,6 +748,9 @@ function updateWorld(): void {
     wetness: wetUniforms.uWet.value,
     playing: playing && !st.done,
     carId,
+    throttle: Boolean(activeInput & 4),
+    braking: Boolean(activeInput & 8),
+    inCountdown: time < GO_TIME,
   });
 }
 

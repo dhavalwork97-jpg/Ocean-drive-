@@ -99,7 +99,16 @@ export function buildRaijinCarRig(proto: THREE.Group, paintHex = DEFAULT_PAINT_H
 
       if (cloned instanceof THREE.MeshStandardMaterial) {
         if (cloned.name === 'Mat_Body_Paint_MidnightTitanium') {
-          cloned.envMapIntensity = 1.45;
+          // Lift deep linear GLB baseColor [0.085,0.118,0.165] & dial metalness slightly
+          // so curved fenders/trunk read as rich metallic titanium even under low-light night fills
+          cloned.color.setRGB(0.16, 0.24, 0.34);
+          cloned.metalness = 0.68;
+          cloned.roughness = 0.24;
+          cloned.envMapIntensity = 1.95;
+          if (cloned instanceof THREE.MeshPhysicalMaterial) {
+            cloned.clearcoat = 1.0;
+            cloned.clearcoatRoughness = 0.04;
+          }
           origPaintState.set(cloned, {
             color: cloned.color.clone(),
             map: cloned.map,
