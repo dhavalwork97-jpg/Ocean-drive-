@@ -19,11 +19,13 @@ export function createTerrainRidge(opts: {
   startX: number;
   maxHeight: number;
   alpine: boolean;
+  palette?: 'coast' | 'canyon' | 'alpine';
   segsX?: number;
   segsZ?: number;
 }): THREE.Mesh {
   const segsX = opts.segsX ?? 12;
   const segsZ = opts.segsZ ?? 220;
+  const palette = opts.palette ?? (opts.alpine ? 'alpine' : 'coast');
 
   const baseGeo = new THREE.PlaneGeometry(opts.width, opts.length, segsX, segsZ);
   baseGeo.rotateX(-Math.PI / 2);
@@ -40,9 +42,14 @@ export function createTerrainRidge(opts: {
 
     const n = ridgeNoise(localX + opts.startX, z);
     const n2 = ridgeNoise(localX * 1.9, z * 2.1 + 77);
-    const edgeFade = Math.min(1, Math.max(0, u * 1.8));
-    const ridgeCurve = Math.pow(edgeFade, opts.alpine ? 1.35 : 1.55);
-    const y = ridgeCurve * (opts.maxHeight * (0.42 + n * 0.72) + (n2 - 0.5) * 6.5) - 0.55;
+    const edgeFade = Math.min(1, Math.max(0, u * (palette === 'canyon' ? 2.2 : 1.8)));
+    const ridgeCurve = Math.pow(edgeFade, palette === 'canyon' ? 0.92 : palette === 'alpine' ? 1.35 : 1.55);
+    let y = ridgeCurve * (opts.maxHeight * (0.42 + n * 0.72) + (n2 - 0.5) * 6.5) - 0.55;
+    if (palette === 'canyon') {
+      // Stepped sedimentary mesa terraces for unmistakable canyon walls
+      const terrace = Math.floor((y + 4) / 7.5) * 7.5 - 4;
+      y = y * 0.52 + terrace * 0.48;
+    }
     pos.setY(i, Math.max(-0.6, y));
   }
 
@@ -56,10 +63,16 @@ export function createTerrainRidge(opts: {
   const colors = new Float32Array(fPos.count * 3);
 
   const cSand = new THREE.Color('#dfc28c');
-  const cGrass = new THREE.Color(opts.alpine ? '#2e5938' : '#5f8f4e');
-  const cScrub = new THREE.Color(opts.alpine ? '#3f573d' : '#7b8a52');
-  const cRock = new THREE.Color(opts.alpine ? '#6c737d' : '#9c8369');
+  const cGrass = new THREE.Color(palette === 'alpine' ? '#2e5938' : '#5f8f4e');
+  const cScrub = new THREE.Color(palette === 'alpine' ? '#3f573d' : '#7b8a52');
+  const cRock = new THREE.Color(palette === 'alpine' ? '#6c737d' : '#9c8369');
   const cSnow = new THREE.Color('#e6eef5');
+
+  const cCanDust = new THREE.Color('#d29a6a');
+  const cCanOchre = new THREE.Color('#c26e44');
+  const cCanTerra = new THREE.Color('#9e442c');
+  const cCanRim = new THREE.Color('#7a3022');
+  const cCanPale = new THREE.Color('#dfae7f');
   const tmp = new THREE.Color();
 
   for (let i = 0; i < fPos.count; i += 3) {
@@ -67,12 +80,19 @@ export function createTerrainRidge(opts: {
     const avgNy = (fNorm.getY(i) + fNorm.getY(i + 1) + fNorm.getY(i + 2)) / 3;
     const t = Math.max(0, Math.min(1, avgY / opts.maxHeight));
 
-    if (opts.alpine) {
+    if (palette === 'alpine') {
       if (t < 0.14) tmp.copy(cGrass);
       else if (t < 0.42) tmp.copy(cGrass).lerp(cScrub, (t - 0.14) / 0.28);
       else if (t < 0.72) tmp.copy(cScrub).lerp(cRock, (t - 0.42) / 0.30);
       else tmp.copy(cRock).lerp(cSnow, Math.min(1, (t - 0.72) / 0.22));
       if (avgNy < 0.68) tmp.lerp(cRock, 0.55);
+    } else if (palette === 'canyon') {
+      // Horizontal sedimentary strata bands + warm mesa tops
+      const band = Math.sin(avgY * 0.48) * 0.5 + 0.5;
+      if (t < 0.12) tmp.copy(cCanDust).lerp(cCanOchre, t / 0.12);
+      else if (t < 0.55) tmp.copy(cCanOchre).lerp(cCanTerra, band * 0.85);
+      else tmp.copy(cCanTerra).lerp(cCanRim, (t - 0.55) / 0.45);
+      if (avgNy > 0.78 && t > 0.28) tmp.lerp(cCanPale, 0.45);
     } else {
       if (t < 0.08) tmp.copy(cSand);
       else if (t < 0.32) tmp.copy(cSand).lerp(cGrass, (t - 0.08) / 0.24);

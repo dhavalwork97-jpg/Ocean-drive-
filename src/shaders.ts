@@ -110,6 +110,11 @@ vec2 worldUv = (an.y > an.x && an.y > an.z ? wp.xz : an.x > an.z ? vec2(-wp.z, w
   return material;
 }
 
+export const envTimeUniforms = {
+  uWindTime: { value: 0 },
+  uWindAmp: { value: 1.0 },
+};
+
 /**
  * Ensures any MeshStandardMaterial receives dynamic track curve uniforms
  * (Three.js only injects declared uniforms into the material's program).
@@ -124,6 +129,56 @@ export function bindTrackUniforms(material: THREE.Material): void {
   material.onBeforeCompile = (shader, renderer) => {
     if (prev) prev(shader, renderer);
     attachTrackUniforms(shader);
+  };
+}
+
+/**
+ * Adds GPU wind-reactive vertex sway to instanced foliage (palm fronds/crowns)
+ * or roadside fluttering flags & banners without CPU matrix updates.
+ */
+export function applyWindSway(
+  material: THREE.MeshStandardMaterial | THREE.MeshBasicMaterial,
+  opts: { mode: 'tree' | 'flag'; heightMin?: number; amp?: number; freq?: number }
+): void {
+  const heightMin = opts.heightMin ?? 2.2;
+  const amp = opts.amp ?? (opts.mode === 'flag' ? 0.24 : 0.34);
+  const freq = opts.freq ?? (opts.mode === 'flag' ? 5.2 : 1.75);
+  const prev = material.onBeforeCompile;
+  const prevKey = material.customProgramCacheKey();
+  material.customProgramCacheKey = () => `${prevKey}|wind-${opts.mode}-${heightMin.toFixed(1)}-${amp.toFixed(2)}`;
+  material.onBeforeCompile = (shader, renderer) => {
+    if (prev) prev(shader, renderer);
+    attachTrackUniforms(shader);
+    Object.assign(shader.uniforms, envTimeUniforms);
+    shader.vertexShader =
+      `uniform float uWindTime, uWindAmp;\n` +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        opts.mode === 'flag'
+          ? `
+#include <begin_vertex>
+float wPhase = 0.0;
+#ifdef USE_INSTANCING
+  wPhase = instanceMatrix[3].z * 0.23 + instanceMatrix[3].x * 0.41;
+#endif
+float fPin = clamp(uv.x, 0.0, 1.0);
+float wave1 = sin(uWindTime * ${freq.toFixed(2)} - fPin * 4.5 + wPhase);
+float wave2 = cos(uWindTime * ${(freq * 1.65).toFixed(2)} - fPin * 7.2 + uv.y * 2.1 + wPhase * 0.7);
+transformed.z += (wave1 * 0.72 + wave2 * 0.28) * ${amp.toFixed(3)} * uWindAmp * fPin * fPin;
+transformed.y += wave2 * ${(amp * 0.16).toFixed(3)} * uWindAmp * fPin;
+`
+          : `
+#include <begin_vertex>
+float wPhase = 0.0;
+#ifdef USE_INSTANCING
+  wPhase = instanceMatrix[3].z * 0.17 + instanceMatrix[3].x * 0.31;
+#endif
+float hWeight = smoothstep(${heightMin.toFixed(2)}, ${(heightMin + 5.8).toFixed(2)}, transformed.y);
+float gust = sin(uWindTime * ${freq.toFixed(2)} + wPhase) + 0.42 * sin(uWindTime * ${(freq * 2.3).toFixed(2)} + transformed.x * 0.65 + wPhase * 1.3);
+transformed.x += gust * ${amp.toFixed(3)} * uWindAmp * hWeight;
+transformed.z += cos(uWindTime * ${(freq * 1.18).toFixed(2)} + wPhase * 0.8) * ${(amp * 0.55).toFixed(3)} * uWindAmp * hWeight;
+`
+      );
   };
 }
 
@@ -218,10 +273,11 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, refCol / sum, clamp(wetMix, 0.0, 0.85))
 export interface SkySystem {
   dome: THREE.Mesh;
   setMode: (mode: WeatherMode, scene: THREE.Scene) => void;
+  update: (time: number) => void;
 }
 
 export function createSkySystem(renderer: THREE.WebGLRenderer): SkySystem {
-  const uniforms = { uM: { value: 0 }, uSunK: { value: 1 } };
+  const uniforms = { uM: { value: 0 }, uSunK: { value: 1 }, uTime: { value: 0 } };
   const skyMat = new THREE.ShaderMaterial({
     uniforms,
     side: THREE.BackSide,
@@ -234,7 +290,7 @@ void main() {
 }`,
     fragmentShader: `
 varying vec3 vD;
-uniform float uM, uSunK;
+uniform float uM, uSunK, uTime;
 float hs(vec2 p){ p = fract(p * vec2(0.1031, 0.103)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
 float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
   return mix(mix(hs(i), hs(i+vec2(1,0)), f.x), mix(hs(i+vec2(0,1)), hs(i+1.0), f.x), f.y); }
@@ -243,19 +299,25 @@ void main() {
   vec3 d = normalize(vD), c;
   float h = max(d.y, 0.0);
   vec2 uv = d.xz / (h + 0.14);
+  vec2 driftA = vec2(uTime * 0.024, uTime * 0.011);
+  vec2 driftB = vec2(-uTime * 0.012, uTime * 0.018);
   float sun = max(dot(d, normalize(vec3(-0.25, 0.30, -1.0))), 0.0);
   if (uM < 0.5) {
     c = mix(vec3(0.68, 0.84, 0.96), vec3(0.08, 0.28, 0.72), pow(h, 0.55));
     c += uSunK * (vec3(18.0, 14.0, 9.0) * smoothstep(0.9993, 0.9998, sun) + vec3(1.0, 0.72, 0.40) * pow(sun, 110.0));
-    c = mix(c, vec3(1.0, 0.98, 0.95), smoothstep(0.50, 0.78, fbm(uv * 1.25)) * smoothstep(0.0, 0.15, h) * 0.82);
+    float cl1 = smoothstep(0.50, 0.78, fbm(uv * 1.25 + driftA));
+    float cl2 = smoothstep(0.58, 0.84, fbm(uv * 2.1 + driftB)) * 0.42;
+    float cl = clamp(cl1 + cl2, 0.0, 1.0) * smoothstep(0.0, 0.15, h) * 0.82;
+    vec3 cloudCol = mix(vec3(0.96, 0.95, 0.98), vec3(1.0, 0.92, 0.84), pow(sun, 4.0) * 0.65);
+    c = mix(c, cloudCol, cl);
   } else if (uM < 1.5) {
-    float n = fbm(uv * 1.1);
+    float n = fbm(uv * 1.1 + driftA * 1.65) * 0.72 + fbm(uv * 2.2 + driftB * 1.4) * 0.28;
     c = mix(vec3(0.32, 0.37, 0.42), vec3(0.11, 0.14, 0.18), pow(h, 0.42)) * (0.58 + n * n * 1.6);
   } else {
     c = mix(vec3(0.025, 0.032, 0.075), vec3(0.004, 0.006, 0.018), pow(h, 0.5));
-    float cl = smoothstep(0.46, 0.8, fbm(uv * 1.2));
+    float cl = smoothstep(0.46, 0.8, fbm(uv * 1.2 + driftA * 0.9));
     c += (step(0.9955, hs(floor(uv * 220.0))) * 0.95 + uSunK * (vec3(4.5, 5.0, 6.2) * smoothstep(0.9994, 0.9998, sun) + vec3(0.09, 0.12, 0.22) * pow(sun, 180.0))) * (1.0 - cl) * step(0.02, h);
-    c += cl * vec3(0.018, 0.022, 0.04);
+    c += cl * vec3(0.024, 0.026, 0.052);
     c += vec3(0.16, 0.05, 0.20) * exp(-h * 11.0);
   }
   if (d.y < 0.0) c = mix(c, c * 0.3, min(1.0, -d.y * 6.0));
@@ -290,6 +352,9 @@ void main() {
     setMode(mode: WeatherMode, scene: THREE.Scene) {
       uniforms.uM.value = WX_ORDER.indexOf(mode);
       scene.environment = envMaps[mode];
+    },
+    update(time: number) {
+      uniforms.uTime.value = time;
     },
   };
 }

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export type SurfaceKind = 'stucco' | 'asphalt' | 'paint' | 'grain' | 'glass' | 'metal' | 'bark' | 'rock' | 'tread';
+export type SurfaceKind = 'stucco' | 'asphalt' | 'paint' | 'grain' | 'glass' | 'metal' | 'bark' | 'rock' | 'tread' | 'carbon';
 
 interface SurfaceMaps {
   tile: number;
@@ -219,12 +219,36 @@ export const SURFACES: Record<Exclude<SurfaceKind, 'metal'>, SurfaceMaps> = {
     },
     3.0
   ),
+  carbon: buildSurface(
+    0.34,
+    0.36,
+    (H, C, R) => {
+      for (let i = 0; i < TEX_SIZE * TEX_SIZE; i++) {
+        const x = i % TEX_SIZE;
+        const y = (i / TEX_SIZE) | 0;
+        // Authentic 2x2 diagonal twill weave
+        const cellX = (x >> 4) & 3;
+        const cellY = (y >> 4) & 3;
+        const diag = (cellX + cellY) & 3;
+        const over = diag < 2;
+        const lx = (x & 15) / 15;
+        const ly = (y & 15) / 15;
+        const crown = over ? Math.sin(lx * Math.PI) : Math.sin(ly * Math.PI);
+        const strand = over ? 0.5 + 0.5 * Math.sin(ly * Math.PI * 6) : 0.5 + 0.5 * Math.sin(lx * Math.PI * 6);
+        H[i] = crown * 0.75 + strand * 0.14;
+        C[i] = over ? 0.22 + crown * 0.16 : 0.12 + crown * 0.11;
+        R[i] = over ? 0.24 + (1 - crown) * 0.18 : 0.34 + (1 - crown) * 0.2;
+      }
+    },
+    2.4
+  ),
 };
 
 const METALNESS: Partial<Record<SurfaceKind, number>> = {
   paint: 0.32,
   glass: 0.88,
   metal: 0.82,
+  carbon: 0.28,
 };
 
 const materialCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -543,11 +567,55 @@ export function createCarLiveryMaterial(): THREE.MeshStandardMaterial {
     return t;
   };
 
-  return new THREE.MeshStandardMaterial({
+  return new THREE.MeshPhysicalMaterial({
     map: mk(cc, true),
     roughnessMap: mk(rc, false),
     normalMap: mk(nCanvas, false),
-    roughness: 0.9,
-    metalness: 0.25,
+    roughness: 0.72,
+    metalness: 0.32,
+    clearcoat: 0.96,
+    clearcoatRoughness: 0.07,
+    reflectivity: 0.95,
   });
+}
+
+/**
+ * Generates a brushed cross-drilled stainless-steel brake rotor disc texture.
+ */
+export function createBrakeRotorTexture(): THREE.CanvasTexture {
+  const S = 128;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d')!;
+  const cx = S / 2;
+  g.fillStyle = '#9aa2ac';
+  g.fillRect(0, 0, S, S);
+  // Concentric brushed machining grooves
+  for (let r = 18; r < 62; r += 2) {
+    g.strokeStyle = r % 4 === 0 ? 'rgba(235,240,248,0.45)' : 'rgba(65,72,82,0.4)';
+    g.lineWidth = 1.2;
+    g.beginPath();
+    g.arc(cx, cx, r, 0, Math.PI * 2);
+    g.stroke();
+  }
+  // Cross-drilled ventilation holes
+  g.fillStyle = '#1f2329';
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2;
+    for (let k = 0; k < 3; k++) {
+      const rr = 30 + k * 9.5;
+      const aa = a + k * 0.14;
+      g.beginPath();
+      g.arc(cx + Math.cos(aa) * rr, cx + Math.sin(aa) * rr, 2.0, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  // Dark center hat
+  g.fillStyle = '#252a32';
+  g.beginPath();
+  g.arc(cx, cx, 22, 0, Math.PI * 2);
+  g.fill();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }

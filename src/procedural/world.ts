@@ -1,10 +1,27 @@
 import * as THREE from 'three';
 import { createSeededRandom, TRACK_LEN } from '../config';
-import { applyWorldUV, bindTrackUniforms } from '../shaders';
+import { applyWindSway, applyWorldUV, bindTrackUniforms } from '../shaders';
 import { getMaterial, SURFACES } from '../textures';
 import type { BoostPadDef, RaceModeDef } from '../types';
-import { createCoastalOcean, type OceanSystem } from './ocean';
-import { createTerrainRidge } from './terrain';
+import {
+  buildAlpineChaletGeometry,
+  buildBeachfrontCabanaGeometry,
+  buildDesertScrubGeometry,
+  buildDesertStationGeometry,
+  buildFlagClothGeometry,
+  buildMesaFormationGeometry,
+  buildMiamiHotelGeometry,
+  buildRoadsideDinerGeometry,
+  buildSaguaroCactusGeometry,
+  buildSnowPineGeometry,
+  buildSnowRockGeometry,
+  createBillboardMesh,
+  createBillboardTextures,
+  createCanyonArch,
+  createCoastalOverpassBridge,
+  createEnvContactShadowMaterial,
+  createMountainViaductBridge,
+} from './environment';
 import {
   buildBranchingTreeGeometry,
   createCoastalLighthouse,
@@ -12,6 +29,8 @@ import {
   createWoodenPier,
   type LighthouseRig,
 } from './landmarks';
+import { createCoastalOcean, type OceanSystem } from './ocean';
+import { createTerrainRidge } from './terrain';
 import {
   buildCoastalBushGeometry,
   buildMergedPalmGeometry,
@@ -23,14 +42,21 @@ interface Chunk {
   n: number;
 }
 
+export interface CulledLandmark {
+  d: number;
+  obj: THREE.Object3D;
+}
+
 export interface TrackScenery {
   group: THREE.Group;
   chunks: Chunk[];
+  landmarks: CulledLandmark[];
   strips: THREE.Mesh[];
   ocean?: OceanSystem;
   lighthouses?: LighthouseRig[];
   lampMaterials: THREE.MeshStandardMaterial[];
   neonMaterials: THREE.MeshStandardMaterial[];
+  billboardMaterials: THREE.MeshStandardMaterial[];
   boostMeshes: THREE.Mesh[];
   gateGroup: THREE.Group;
   rebuildGates: (mode: RaceModeDef) => void;
@@ -107,23 +133,52 @@ function buildInstancedTrack(
 
   const chunks: Chunk[] = [];
   const dummy = new THREE.Object3D();
+  const shadowMat = createEnvContactShadowMaterial(0.42);
+  const matCache = new Map<string, THREE.Material>();
 
   for (const [key, list] of buckets) {
     const [nStr, shape, color] = key.split('|');
     const geo = geometries[shape];
     if (!geo) continue;
 
-    const isVertexColored = Boolean(geo.attributes.color);
-    const mat = isVertexColored
-      ? new THREE.MeshStandardMaterial({
+    let mat = matCache.get(`${shape}|${color}`);
+    if (!mat) {
+      if (shape === 'shadow') {
+        mat = shadowMat;
+      } else if (shape === 'flag') {
+        const fm = new THREE.MeshStandardMaterial({
+          color: new THREE.Color(color),
+          emissive: new THREE.Color(color),
+          emissiveIntensity: 0.25,
+          roughness: 0.65,
+          side: THREE.DoubleSide,
+        });
+        applyWindSway(fm, { mode: 'flag', amp: 0.28, freq: 5.4 });
+        mat = fm;
+      } else if (geo.attributes.color) {
+        const isPalm = shape.startsWith('palm');
+        const isTree = isPalm || shape.startsWith('pine') || shape.startsWith('snowpine') || shape === 'oak';
+        const isRock = shape.startsWith('mesa') || shape.startsWith('snowrock');
+        const vm = new THREE.MeshStandardMaterial({
           vertexColors: true,
-          roughness: 0.84,
+          roughness: isRock ? 0.94 : 0.84,
           metalness: 0.0,
-          side: shape.startsWith('palm') ? THREE.DoubleSide : THREE.FrontSide,
+          side: isPalm ? THREE.DoubleSide : THREE.FrontSide,
           flatShading: true,
-        })
-      : applyWorldUV(getMaterial(color, 'grain').clone(), 1.5);
-    if (isVertexColored) bindTrackUniforms(mat);
+        });
+        if (isPalm) {
+          applyWindSway(vm, { mode: 'tree', heightMin: 2.0, amp: 0.42, freq: 1.9 });
+        } else if (isTree) {
+          applyWindSway(vm, { mode: 'tree', heightMin: 3.4, amp: 0.12, freq: 1.25 });
+        } else {
+          bindTrackUniforms(vm);
+        }
+        mat = vm;
+      } else {
+        mat = applyWorldUV(getMaterial(color, 'grain').clone(), 1.5);
+      }
+      matCache.set(`${shape}|${color}`, mat);
+    }
 
     const mesh = new THREE.InstancedMesh(geo, mat, list.length);
     list.forEach((p, idx) => {
@@ -225,7 +280,10 @@ function buildBoostPadMeshes(pads: BoostPadDef[]): THREE.Mesh[] {
   return meshes;
 }
 
-function attachGates(group: THREE.Group, halfWidth: number): { gateGroup: THREE.Group; rebuildGates: (mode: RaceModeDef) => void } {
+function attachGates(
+  group: THREE.Group,
+  halfWidth: number
+): { gateGroup: THREE.Group; rebuildGates: (mode: RaceModeDef) => void } {
   const gateGroup = new THREE.Group();
   group.add(gateGroup);
   const rebuildGates = (mode: RaceModeDef) => {
@@ -248,21 +306,50 @@ function attachGates(group: THREE.Group, halfWidth: number): { gateGroup: THREE.
   return { gateGroup, rebuildGates };
 }
 
+let sharedBillboardTextures: THREE.CanvasTexture[] | null = null;
+function getBillboardTextures(): THREE.CanvasTexture[] {
+  if (!sharedBillboardTextures) sharedBillboardTextures = createBillboardTextures();
+  return sharedBillboardTextures;
+}
+
+/* ==========================================================================
+   1) OCEAN COAST — Miami Hotels, Palms (Wind), Diners, Cabanas, Billboards, Bridges
+   ========================================================================== */
+
 export function createCoastalWorld(boostPads: BoostPadDef[]): TrackScenery {
   const rand = createSeededRandom(1986);
   const maxD = 3850;
+  const shadowGeo = new THREE.PlaneGeometry(1, 1);
+  shadowGeo.rotateX(-Math.PI / 2);
+
   const geometries: Record<string, THREE.BufferGeometry> = {
     box: new THREE.BoxGeometry(1, 1, 1),
     cone: new THREE.ConeGeometry(0.5, 1, 7),
     rock: new THREE.DodecahedronGeometry(0.5, 0),
     roof: new THREE.ConeGeometry(0.75, 1, 4).rotateY(Math.PI / 4),
     cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 8),
-    // 3 distinct procedural palm tree silhouettes
+    shadow: shadowGeo,
+    flag: buildFlagClothGeometry(1.9, 0.95),
+    // 4 distinct wind-reactive procedural palm variants
     palm0: buildMergedPalmGeometry(101, 7.6),
-    palm1: buildMergedPalmGeometry(211, 9.2),
+    palm1: buildMergedPalmGeometry(211, 9.4),
     palm2: buildMergedPalmGeometry(317, 6.4),
+    palm3: buildMergedPalmGeometry(409, 10.6),
     bush: buildCoastalBushGeometry(),
+    // Miami hotels, beachfront cabanas & roadside diners
+    hotel0: buildMiamiHotelGeometry(0),
+    hotel1: buildMiamiHotelGeometry(1),
+    hotel2: buildMiamiHotelGeometry(2),
+    hotel3: buildMiamiHotelGeometry(3),
+    cabana0: buildBeachfrontCabanaGeometry(0),
+    cabana1: buildBeachfrontCabanaGeometry(1),
+    diner0: buildRoadsideDinerGeometry(0),
+    diner1: buildRoadsideDinerGeometry(1),
   };
+
+  const flagPalette = ['#ff2a8a', '#19f0ff', '#ffd23f', '#3dff9a'];
+  const landmarks: CulledLandmark[] = [];
+  const billboardMaterials: THREE.MeshStandardMaterial[] = [];
 
   const { group, chunks } = buildInstancedTrack(geometries, (put) => {
     for (let d = -20; d < maxD; d += 4) {
@@ -275,41 +362,72 @@ export function createCoastalWorld(boostPads: BoostPadDef[]): TrackScenery {
       }
     }
 
-    // Multiple palm variants along Ocean Drive
-    for (let d = -12; d < maxD; d += rand(11, 16)) {
-      const rightX = rand(10.0, 12.8);
-      const rScale = rand(0.84, 1.16);
-      const rVar = `palm${Math.floor(rand(0, 3))}`;
-      put(rVar, '#ffffff', rightX, -0.05, d, rScale, rScale, rScale, rand(-0.45, 0.45) + Math.PI);
+    // Wind-reactive palm trees with contact shadows (4 distinct silhouettes)
+    for (let d = -12; d < maxD; d += rand(10, 15)) {
+      const rightX = rand(10.0, 13.0);
+      const rScale = rand(0.84, 1.18);
+      const rVar = `palm${Math.floor(rand(0, 4))}`;
+      put(rVar, '#ffffff', rightX, -0.05, d, rScale, rScale, rScale, rand(-0.55, 0.55) + Math.PI);
+      put('shadow', '#000000', rightX, 0.03, d, 3.6 * rScale, 1, 3.6 * rScale);
 
-      if (rand() < 0.78) {
-        const leftX = -rand(9.0, 11.2);
-        const lScale = rand(0.82, 1.2);
-        const lVar = `palm${Math.floor(rand(0, 3))}`;
-        put(lVar, '#ffffff', leftX, -0.05, d + rand(2, 6), lScale, lScale, lScale, rand(-0.5, 0.5));
+      if (rand() < 0.82) {
+        const leftX = -rand(9.2, 11.4);
+        const lScale = rand(0.82, 1.22);
+        const lVar = `palm${Math.floor(rand(0, 4))}`;
+        const ld = d + rand(2, 6);
+        put(lVar, '#ffffff', leftX, -0.05, ld, lScale, lScale, lScale, rand(-0.55, 0.55));
+        put('shadow', '#000000', leftX, 0.03, ld, 3.6 * lScale, 1, 3.6 * lScale);
       }
+    }
+
+    // Animated coastal flags & sponsor banners along the boardwalk
+    for (let d = 16; d < maxD; d += 54) {
+      const side = (d / 54) % 2 < 1 ? 1 : -1;
+      const fx = side * 8.95;
+      const fc = flagPalette[Math.floor(rand(0, flagPalette.length))];
+      put('cyl', '#cfd6de', fx, 2.2, d, 0.1, 4.5, 0.1);
+      put('flag', fc, fx, 3.9, d, 1.0, 1.0, 1.0, side > 0 ? Math.PI : 0);
     }
 
     // Flowering coastal shrubs
-    for (let d = 0; d < maxD; d += rand(7, 13)) {
-      const bs = rand(0.75, 1.25);
+    for (let d = 0; d < maxD; d += rand(6, 12)) {
+      const bs = rand(0.75, 1.28);
       put('bush', '#ffffff', -rand(8.2, 9.6), -0.05, d, bs, bs, bs, rand(0, Math.PI * 2));
-      if (rand() < 0.5) {
-        const bs2 = rand(0.7, 1.1);
-        put('bush', '#ffffff', rand(9.2, 10.6), -0.05, d + 2, bs2, bs2, bs2, rand(0, Math.PI * 2));
+      if (rand() < 0.52) {
+        const bs2 = rand(0.7, 1.12);
+        put('bush', '#ffffff', rand(9.2, 10.8), -0.05, d + 2, bs2, bs2, bs2, rand(0, Math.PI * 2));
       }
     }
 
-    // Pastel Art-Deco coastal villas & beach umbrellas
+    // Miami Art-Deco stepped beachfront hotels alternating with roadside diners & villas
     const villaColors = ['#f9f3e8', '#ffd5c2', '#c8f0e4', '#d8e4ff', '#ffe8a8'];
     const roofColors = ['#e0702a', '#d94d6a', '#19a7a0', '#f4a33b'];
-    for (let d = 18; d < maxD; d += rand(28, 38)) {
-      const vx = -rand(14.5, 18.0);
-      const vh = rand(4.5, 8.2);
-      const vd = rand(7.5, 11.0);
-      put('box', villaColors[Math.floor(rand(0, villaColors.length))], vx, vh / 2, d, 6.2, vh, vd);
-      put('roof', roofColors[Math.floor(rand(0, roofColors.length))], vx, vh + 0.9, d, 7.2, 1.8, vd + 1.2);
-      put('box', '#263a52', vx + 3.15, vh * 0.62, d, 0.12, 1.3, vd * 0.65);
+    for (let d = 24; d < maxD; d += rand(32, 46)) {
+      const roll = rand();
+      if (roll < 0.38) {
+        const hx = -rand(19.0, 23.0);
+        const hs = rand(0.9, 1.25);
+        put(`hotel${Math.floor(rand(0, 4))}`, '#ffffff', hx, -0.1, d, hs, hs * rand(0.95, 1.3), hs);
+        put('shadow', '#000000', hx, 0.03, d, 14 * hs, 1, 18 * hs);
+      } else if (roll < 0.68) {
+        const dx = -rand(15.5, 18.2);
+        put(`diner${Math.floor(rand(0, 2))}`, '#ffffff', dx, -0.05, d, 1, 1, 1);
+        put('shadow', '#000000', dx + 1.4, 0.03, d, 11.5, 1, 14);
+      } else {
+        const vx = -rand(14.5, 18.0);
+        const vh = rand(4.5, 8.2);
+        const vd = rand(7.5, 11.0);
+        put('box', villaColors[Math.floor(rand(0, villaColors.length))], vx, vh / 2, d, 6.2, vh, vd);
+        put('roof', roofColors[Math.floor(rand(0, roofColors.length))], vx, vh + 0.9, d, 7.2, 1.8, vd + 1.2);
+        put('box', '#263a52', vx + 3.15, vh * 0.62, d, 0.12, 1.3, vd * 0.65);
+      }
+    }
+
+    // Beachfront lifeguard towers / cabanas & umbrellas
+    for (let d = 48; d < maxD; d += rand(90, 145)) {
+      const cx = rand(14.0, 16.4);
+      put(`cabana${Math.floor(rand(0, 2))}`, '#ffffff', cx, -0.5, d, 1.0, 1.0, 1.0, rand(-0.2, 0.2));
+      put('shadow', '#000000', cx, -0.52, d, 5.2, 1, 5.2);
     }
 
     for (let d = 0; d < maxD; d += rand(12, 19)) {
@@ -337,20 +455,42 @@ export function createCoastalWorld(boostPads: BoostPadDef[]): TrackScenery {
   });
   const towerMat = getMaterial('#1f2838', 'stucco').clone();
   bindTrackUniforms(towerMat);
-  for (let d = 40; d < maxD; d += 95) {
-    const tx = -rand(34, 48);
-    const tw = rand(10, 16);
-    const th = rand(18, 36);
-    const td = rand(12, 20);
+  for (let d = 40; d < maxD; d += 92) {
+    const tx = -rand(38, 54);
+    const tw = rand(11, 17);
+    const th = rand(22, 42);
+    const td = rand(12, 22);
     const tower = new THREE.Mesh(new THREE.BoxGeometry(tw, th, td), towerMat);
     tower.position.set(tx, th / 2 - 0.5, -d);
     group.add(tower);
     const nMat = neonMaterials[Math.floor(rand(0, neonMaterials.length))];
-    const crownStrip = new THREE.Mesh(new THREE.BoxGeometry(tw + 0.5, 0.6, td + 0.5), nMat);
+    const crownStrip = new THREE.Mesh(new THREE.BoxGeometry(tw + 0.5, 0.65, td + 0.5), nMat);
     crownStrip.position.set(tx, th - 0.6, -d);
-    const vertStrip = new THREE.Mesh(new THREE.BoxGeometry(0.45, th * 0.72, 0.45), nMat);
-    vertStrip.position.set(tx + tw / 2 + 0.2, th * 0.48, -d);
+    const vertStrip = new THREE.Mesh(new THREE.BoxGeometry(0.48, th * 0.76, 0.48), nMat);
+    vertStrip.position.set(tx + tw / 2 + 0.22, th * 0.48, -d);
     group.add(crownStrip, vertStrip);
+  }
+
+  // Elevated coastal pedestrian / highway overpass bridges
+  for (const d of [680, 1840, 2940]) {
+    const br = createCoastalOverpassBridge(9.4);
+    br.position.set(0, 0, -d);
+    group.add(br);
+    landmarks.push({ d, obj: br });
+  }
+
+  // Illuminated roadside billboards
+  const bbTextures = getBillboardTextures();
+  let bbIdx = 0;
+  for (let d = 220; d < maxD; d += 340) {
+    const side = bbIdx % 2 === 0 ? -1 : 1;
+    const bb = createBillboardMesh(bbTextures[bbIdx % bbTextures.length]);
+    bb.group.position.set(side * 12.2, 0, -d);
+    bb.group.rotation.y = side > 0 ? -0.28 : 0.28;
+    group.add(bb.group);
+    billboardMaterials.push(bb.faceMat);
+    landmarks.push({ d, obj: bb.group });
+    bbIdx++;
   }
 
   // Street lamps
@@ -394,6 +534,7 @@ export function createCoastalWorld(boostPads: BoostPadDef[]): TrackScenery {
     startX: -94,
     maxHeight: 44,
     alpine: false,
+    palette: 'coast',
     segsX: 12,
     segsZ: 210,
   });
@@ -407,6 +548,7 @@ export function createCoastalWorld(boostPads: BoostPadDef[]): TrackScenery {
     startX: 255,
     maxHeight: 54,
     alpine: false,
+    palette: 'coast',
     segsX: 8,
     segsZ: 140,
   });
@@ -425,11 +567,13 @@ export function createCoastalWorld(boostPads: BoostPadDef[]): TrackScenery {
     lh.group.position.set(22, -0.5, -d);
     group.add(lh.group);
     lighthouses.push(lh);
+    landmarks.push({ d, obj: lh.group });
   }
   for (const d of [140, 760, 1680, 2850]) {
     const pier = createWoodenPier();
     pier.position.set(16.5, -0.4, -d);
     group.add(pier);
+    landmarks.push({ d, obj: pier });
   }
 
   const boostMeshes = buildBoostPadMeshes(boostPads);
@@ -437,55 +581,333 @@ export function createCoastalWorld(boostPads: BoostPadDef[]): TrackScenery {
 
   const { gateGroup, rebuildGates } = attachGates(group, 7.1);
 
-  return { group, chunks, strips, ocean, lighthouses, lampMaterials, neonMaterials, boostMeshes, gateGroup, rebuildGates };
+  return {
+    group,
+    chunks,
+    landmarks,
+    strips,
+    ocean,
+    lighthouses,
+    lampMaterials,
+    neonMaterials,
+    billboardMaterials,
+    boostMeshes,
+    gateGroup,
+    rebuildGates,
+  };
 }
+
+/* ==========================================================================
+   2) SUNSET CANYON — Mesas, Canyon Walls, Saguaros, Rock Arches, Desert Stations
+   ========================================================================== */
+
+export function createCanyonWorld(boostPads: BoostPadDef[]): TrackScenery {
+  const rand = createSeededRandom(3141);
+  const maxD = 3850;
+  const shadowGeo = new THREE.PlaneGeometry(1, 1);
+  shadowGeo.rotateX(-Math.PI / 2);
+
+  const geometries: Record<string, THREE.BufferGeometry> = {
+    box: new THREE.BoxGeometry(1, 1, 1),
+    cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 8),
+    shadow: shadowGeo,
+    flag: buildFlagClothGeometry(1.85, 0.9),
+    mesa0: buildMesaFormationGeometry(11),
+    mesa1: buildMesaFormationGeometry(23),
+    mesa2: buildMesaFormationGeometry(37),
+    cactus0: buildSaguaroCactusGeometry(41),
+    cactus1: buildSaguaroCactusGeometry(59),
+    cactus2: buildSaguaroCactusGeometry(73),
+    scrub: buildDesertScrubGeometry(),
+    station: buildDesertStationGeometry(),
+    rock: new THREE.DodecahedronGeometry(0.65, 0),
+  };
+
+  const flagPalette = ['#ff7a1f', '#ffd23f', '#ff3d6e'];
+  const landmarks: CulledLandmark[] = [];
+  const billboardMaterials: THREE.MeshStandardMaterial[] = [];
+
+  const { group, chunks } = buildInstancedTrack(geometries, (put) => {
+    // Low desert roadside timber fence rails
+    for (let d = 0; d < maxD; d += 5) {
+      for (const s of [-1, 1]) {
+        put('box', '#6e4e35', s * 6.8, 0.45, d, 0.16, 0.9, 0.16);
+        put('box', '#9c7858', s * 6.8, 0.72, d + 2.5, 0.08, 0.1, 5.0);
+      }
+      if (d % 16 === 0) {
+        put('box', '#ffd25a', 0, 0.02, d, 0.16, 0.02, 4.0);
+      }
+    }
+
+    // Layered mesa / hoodoo rock formations framing both sides
+    for (let d = 10; d < maxD; d += rand(28, 44)) {
+      for (const s of [-1, 1]) {
+        if (rand() < 0.78) {
+          const mx = s * rand(17.5, 29.0);
+          const ms = rand(0.9, 1.55);
+          put(`mesa${Math.floor(rand(0, 3))}`, '#ffffff', mx, -0.2, d + rand(-6, 6), ms, ms * rand(0.85, 1.35), ms, rand(0, Math.PI * 2));
+        }
+      }
+    }
+
+    // Desert vegetation: Saguaro cacti & agave scrub clusters with contact shadows
+    for (let d = -10; d < maxD; d += rand(8, 15)) {
+      for (const s of [-1, 1]) {
+        if (rand() < 0.72) {
+          const cx = s * rand(9.0, 16.5);
+          const cs = rand(0.75, 1.25);
+          const cd = d + rand(-2, 3);
+          put(`cactus${Math.floor(rand(0, 3))}`, '#ffffff', cx, -0.05, cd, cs, cs, cs, rand(0, Math.PI * 2));
+          put('shadow', '#000000', cx, 0.03, cd, 2.2 * cs, 1, 2.2 * cs);
+        }
+        if (rand() < 0.85) {
+          const sx = s * rand(7.8, 14.0);
+          const ss = rand(0.7, 1.45);
+          put('scrub', '#ffffff', sx, -0.05, d + rand(-2, 4), ss, ss, ss, rand(0, Math.PI * 2));
+        }
+        if (rand() < 0.5) {
+          put('rock', '#9c5c3e', s * rand(7.6, 13.5), 0.25, d + rand(-3, 3), rand(1.1, 2.6), rand(0.6, 1.4), rand(1.1, 2.5));
+        }
+      }
+    }
+
+    // Roadside desert service stations / canyon diners
+    for (let d = 160; d < maxD; d += rand(320, 440)) {
+      const side = rand() < 0.5 ? -1 : 1;
+      put('station', '#ffffff', side * 14.8, -0.05, d, 1.0, 1.0, 1.0, side > 0 ? Math.PI : 0);
+      put('shadow', '#000000', side * 14.2, 0.03, d, 13, 1, 15);
+    }
+
+    // Fluttering desert canyon pennants
+    for (let d = 32; d < maxD; d += 76) {
+      const side = (d / 76) % 2 < 1 ? -1 : 1;
+      const fx = side * 7.6;
+      put('cyl', '#5a4a3f', fx, 2.0, d, 0.09, 4.1, 0.09);
+      put('flag', flagPalette[Math.floor(rand(0, flagPalette.length))], fx, 3.6, d, 1, 1, 1, side > 0 ? Math.PI : 0);
+    }
+  });
+
+  // Natural towering sandstone rock arches spanning over Sunset Canyon
+  for (const d of [560, 1620, 2740]) {
+    const arch = createCanyonArch(8.6);
+    arch.position.set(0, 0, -d);
+    group.add(arch);
+    landmarks.push({ d, obj: arch });
+  }
+
+  // Desert highway billboards
+  const bbTextures = getBillboardTextures();
+  let bbIdx = 1;
+  for (let d = 290; d < maxD; d += 440) {
+    const side = bbIdx % 2 === 0 ? -1 : 1;
+    const bb = createBillboardMesh(bbTextures[bbIdx % bbTextures.length]);
+    bb.group.position.set(side * 11.4, 0, -d);
+    bb.group.rotation.y = side > 0 ? -0.3 : 0.3;
+    group.add(bb.group);
+    billboardMaterials.push(bb.faceMat);
+    landmarks.push({ d, obj: bb.group });
+    bbIdx++;
+  }
+
+  // Warm amber desert road lamps
+  const lampMaterials: THREE.MeshStandardMaterial[] = [];
+  const poleGeo = new THREE.CylinderGeometry(0.09, 0.12, 5.2, 6);
+  const armGeo = new THREE.BoxGeometry(1.0, 0.09, 0.1);
+  const bulbGeo = new THREE.SphereGeometry(0.26, 8, 6);
+  const poleMat = getMaterial('#3d322c', 'metal').clone();
+  bindTrackUniforms(poleMat);
+  const bulbMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color('#ffebc2'),
+    emissive: new THREE.Color('#ff9d42'),
+    emissiveIntensity: 3.5,
+  });
+  bindTrackUniforms(bulbMat);
+  lampMaterials.push(bulbMat);
+
+  for (let d = 24; d < maxD; d += 48) {
+    const side = (d / 48) % 2 === 0 ? -1 : 1;
+    const x = side * 7.4;
+    const pole = new THREE.Mesh(poleGeo, poleMat);
+    pole.position.set(x, 2.6, -d);
+    const arm = new THREE.Mesh(armGeo, poleMat);
+    arm.position.set(x - side * 0.45, 5.15, -d);
+    const bulb = new THREE.Mesh(bulbGeo, bulbMat);
+    bulb.position.set(x - side * 0.85, 5.0, -d);
+    group.add(pole, arm, bulb);
+  }
+
+  // Canyon ground & sandy dirt shoulders aligned cleanly outside 12.4m road
+  const strips: THREE.Mesh[] = [
+    makeBendableStrip(2.8, '#c99c6d', -7.2, -0.08),
+    makeBendableStrip(2.8, '#c99c6d', 7.2, -0.08),
+    makeBendableStrip(180, '#b8764a', 0, -0.22),
+  ];
+  strips.forEach((s) => group.add(s));
+
+  // Primary terraced red-rock canyon walls
+  const leftWall = createTerrainRidge({
+    side: -1,
+    width: 145,
+    length: TRACK_LEN,
+    startX: -88,
+    maxHeight: 54,
+    alpine: false,
+    palette: 'canyon',
+    segsX: 12,
+    segsZ: 210,
+  });
+  const rightWall = createTerrainRidge({
+    side: 1,
+    width: 145,
+    length: TRACK_LEN,
+    startX: 88,
+    maxHeight: 58,
+    alpine: false,
+    palette: 'canyon',
+    segsX: 12,
+    segsZ: 210,
+  });
+  // Layered distant atmospheric mountain silhouettes behind the canyon walls
+  const farLeft = createTerrainRidge({
+    side: -1,
+    width: 140,
+    length: TRACK_LEN,
+    startX: -225,
+    maxHeight: 112,
+    alpine: false,
+    palette: 'canyon',
+    segsX: 6,
+    segsZ: 120,
+  });
+  const farRight = createTerrainRidge({
+    side: 1,
+    width: 140,
+    length: TRACK_LEN,
+    startX: 225,
+    maxHeight: 108,
+    alpine: false,
+    palette: 'canyon',
+    segsX: 6,
+    segsZ: 120,
+  });
+  [leftWall, rightWall, farLeft, farRight].forEach((m) => bindTrackUniforms(m.material as THREE.Material));
+  group.add(leftWall, rightWall, farLeft, farRight);
+
+  const boostMeshes = buildBoostPadMeshes(boostPads);
+  boostMeshes.forEach((m) => group.add(m));
+
+  const { gateGroup, rebuildGates } = attachGates(group, 6.6);
+
+  return {
+    group,
+    chunks,
+    landmarks,
+    strips,
+    lampMaterials,
+    neonMaterials: [],
+    billboardMaterials,
+    boostMeshes,
+    gateGroup,
+    rebuildGates,
+  };
+}
+
+/* ==========================================================================
+   3) ALPINE PASS — Dense Pines + Snow Spruce, Snow Rocks, Chalets, Viaducts, Tunnels
+   ========================================================================== */
 
 export function createMountainWorld(boostPads: BoostPadDef[]): TrackScenery {
   const rand = createSeededRandom(4096);
   const maxD = 3850;
+  const shadowGeo = new THREE.PlaneGeometry(1, 1);
+  shadowGeo.rotateX(-Math.PI / 2);
+
   const geometries: Record<string, THREE.BufferGeometry> = {
     box: new THREE.BoxGeometry(1, 1, 1),
+    cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 8),
     rock: new THREE.DodecahedronGeometry(0.5, 0),
-    // 3 distinct alpine pine variants
+    shadow: shadowGeo,
+    flag: buildFlagClothGeometry(1.75, 0.85),
+    // 6 distinct alpine tree variants (3 green pines, 2 snow-dusted spruce, 1 branching oak)
     pine0: buildMergedPineGeometry(202, 10.5),
     pine1: buildMergedPineGeometry(307, 13.0),
     pine2: buildMergedPineGeometry(419, 8.6),
+    snowpine0: buildSnowPineGeometry(521, 11.4),
+    snowpine1: buildSnowPineGeometry(613, 13.8),
     oak: buildBranchingTreeGeometry(505, 8.8),
+    // 3 snow-capped granite rock formations & timber mountain chalets
+    snowrock0: buildSnowRockGeometry(71),
+    snowrock1: buildSnowRockGeometry(89),
+    snowrock2: buildSnowRockGeometry(103),
+    chalet: buildAlpineChaletGeometry(),
     bush: buildCoastalBushGeometry(),
   };
 
+  const flagPalette = ['#ff2a8a', '#19f0ff', '#ffffff'];
+  const landmarks: CulledLandmark[] = [];
+
   const { group, chunks } = buildInstancedTrack(geometries, (put) => {
-    for (let d = -20; d < maxD; d += 4.8) {
+    // Dense layered pine + snow-spruce forest
+    for (let d = -20; d < maxD; d += 4.2) {
       for (const s of [-1, 1]) {
-        const x = s * rand(7.8, 25);
-        const sc = rand(0.75, 1.32);
-        const pv = rand() < 0.22 ? 'oak' : `pine${Math.floor(rand(0, 3))}`;
-        put(pv, '#ffffff', x, -0.1, d + rand(-1, 1), sc, sc, sc, rand(0, Math.PI * 2));
-        if (rand() < 0.4) {
+        const x = s * rand(7.8, 28);
+        const sc = rand(0.75, 1.38);
+        const roll = rand();
+        const pv =
+          roll < 0.34
+            ? `snowpine${Math.floor(rand(0, 2))}`
+            : roll < 0.86
+            ? `pine${Math.floor(rand(0, 3))}`
+            : 'oak';
+        const td = d + rand(-1.2, 1.2);
+        put(pv, '#ffffff', x, -0.1, td, sc, sc, sc, rand(0, Math.PI * 2));
+        if (Math.abs(x) < 13.5) {
+          put('shadow', '#000000', x, 0.03, td, 4.0 * sc, 1, 4.0 * sc);
+        }
+        if (rand() < 0.45) {
           put(
-            'rock',
-            rand() < 0.5 ? '#556b48' : '#737a7e',
-            s * rand(6.4, 9.2),
-            0.3,
-            d + rand(-1, 1),
-            rand(0.8, 1.9),
-            rand(0.5, 1.2),
-            rand(0.8, 1.9)
+            `snowrock${Math.floor(rand(0, 3))}`,
+            '#ffffff',
+            s * rand(7.2, 14.0),
+            0.25,
+            d + rand(-1.5, 1.5),
+            rand(0.6, 1.35),
+            rand(0.55, 1.25),
+            rand(0.6, 1.35),
+            rand(0, Math.PI * 2)
           );
         }
       }
     }
 
+    // Alpine timber chalets nestled on slopes
+    for (let d = 140; d < maxD; d += rand(240, 340)) {
+      const side = rand() < 0.5 ? -1 : 1;
+      const cx = side * rand(15.5, 19.5);
+      put('chalet', '#ffffff', cx, -0.1, d, 1.1, 1.1, 1.1, side > 0 ? Math.PI : 0);
+      put('shadow', '#000000', cx, 0.03, d, 10.5, 1, 12.5);
+    }
+
+    // Roadside guardrails & reflective snow delineator posts (clear outside ±5.65m gravel shoulders!)
     for (let d = 0; d < maxD; d += 4) {
       for (const s of [-1, 1]) {
-        put('box', '#6e5c47', s * 5.9, 0.5, d, 0.14, 1.0, 0.14);
-        put('box', '#7c8287', s * 5.9, 0.82, d + 2, 0.05, 0.08, 4.0);
-        put('box', '#7c8287', s * 5.9, 0.48, d + 2, 0.05, 0.08, 4.0);
+        put('box', '#6e5c47', s * 6.05, 0.5, d, 0.14, 1.0, 0.14);
+        put('box', '#7c8287', s * 6.05, 0.82, d + 2, 0.05, 0.08, 4.0);
+        put('box', '#7c8287', s * 6.05, 0.48, d + 2, 0.05, 0.08, 4.0);
         if (d % 20 === 0) {
-          put('box', '#f2f4f7', s * 5.4, 0.5, d, 0.14, 1.0, 0.10);
+          put('box', '#f2f4f7', s * 5.75, 0.5, d, 0.14, 1.0, 0.10);
         }
       }
     }
+
+    // Fluttering alpine racing banners
+    for (let d = 40; d < maxD; d += 84) {
+      const side = (d / 84) % 2 < 1 ? -1 : 1;
+      const fx = side * 6.65;
+      put('cyl', '#3e4650', fx, 2.0, d, 0.08, 4.1, 0.08);
+      put('flag', flagPalette[Math.floor(rand(0, flagPalette.length))], fx, 3.6, d, 1, 1, 1, side > 0 ? Math.PI : 0);
+    }
+
     for (let d = 0; d < maxD; d += 8) {
       put('box', '#d6b032', 0, 0.02, d, 0.16, 0.02, 4.0);
     }
@@ -507,7 +929,7 @@ export function createMountainWorld(boostPads: BoostPadDef[]): TrackScenery {
 
   for (let d = 24; d < maxD; d += 48) {
     const side = (d / 48) % 2 === 0 ? -1 : 1;
-    const x = side * 6.5;
+    const x = side * 6.6;
     const pole = new THREE.Mesh(poleGeo, poleMat);
     pole.position.set(x, 2.6, -d);
     const arm = new THREE.Mesh(armGeo, poleMat);
@@ -531,6 +953,7 @@ export function createMountainWorld(boostPads: BoostPadDef[]): TrackScenery {
     startX: -94,
     maxHeight: 68,
     alpine: true,
+    palette: 'alpine',
     segsX: 12,
     segsZ: 210,
   });
@@ -541,6 +964,7 @@ export function createMountainWorld(boostPads: BoostPadDef[]): TrackScenery {
     startX: 94,
     maxHeight: 64,
     alpine: true,
+    palette: 'alpine',
     segsX: 12,
     segsZ: 210,
   });
@@ -556,9 +980,29 @@ export function createMountainWorld(boostPads: BoostPadDef[]): TrackScenery {
     const tunnel = createMountainTunnel(44, 6.4);
     tunnel.position.set(0, 0, -d);
     group.add(tunnel);
+    landmarks.push({ d, obj: tunnel });
+  }
+
+  // Stone-arch alpine viaduct bridges spanning above the pass
+  for (const d of [980, 2040, 3120]) {
+    const br = createMountainViaductBridge(7.6);
+    br.position.set(0, 0, -d);
+    group.add(br);
+    landmarks.push({ d, obj: br });
   }
 
   const { gateGroup, rebuildGates } = attachGates(group, 6.2);
 
-  return { group, chunks, strips, lampMaterials, neonMaterials: [], boostMeshes, gateGroup, rebuildGates };
+  return {
+    group,
+    chunks,
+    landmarks,
+    strips,
+    lampMaterials,
+    neonMaterials: [],
+    billboardMaterials: [],
+    boostMeshes,
+    gateGroup,
+    rebuildGates,
+  };
 }

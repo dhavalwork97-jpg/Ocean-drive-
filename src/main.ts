@@ -29,9 +29,14 @@ import {
 } from './config';
 import { exportProceduralGLB } from './exportGlb';
 import { createFreshState, stepSimulation } from './physics';
-import { createGpuRainSystem, createGpuSparkSystem, createGpuSpraySystem } from './particles';
+import {
+  createGpuAmbientSystem,
+  createGpuRainSystem,
+  createGpuSparkSystem,
+  createGpuSpraySystem,
+} from './particles';
 import { createDetailedCar, createTrafficVehicle, type CarRig } from './procedural/car';
-import { createCoastalWorld, createMountainWorld } from './procedural/world';
+import { createCanyonWorld, createCoastalWorld, createMountainWorld } from './procedural/world';
 import {
   applyWetRoadShader,
   bindTrackUniforms,
@@ -40,8 +45,10 @@ import {
   createFogPass,
   createGradePass,
   createSkySystem,
+  envTimeUniforms,
   patchRoadCurvature,
   setTrackCurveUniforms,
+  trackCurveUniforms,
   type WetRoadUniforms,
 } from './shaders';
 import { createHighwayTexture, createSoftPuffTexture, SURFACES } from './textures';
@@ -176,12 +183,14 @@ roadMesh.position.set(0, 0.008, -TRACK_LEN / 2 + 180);
 roadMesh.frustumCulled = false;
 scene.add(roadMesh);
 
-// Worlds
+// Worlds (Ocean Coast, Sunset Canyon, Alpine Pass)
 const coastalWorld = createCoastalWorld(boostPads);
+const canyonWorld = createCanyonWorld(boostPads);
 const mountainWorld = createMountainWorld(boostPads);
 coastalWorld.rebuildGates(RACE_MODES[raceModeId]);
+canyonWorld.rebuildGates(RACE_MODES[raceModeId]);
 mountainWorld.rebuildGates(RACE_MODES[raceModeId]);
-scene.add(coastalWorld.group, mountainWorld.group);
+scene.add(coastalWorld.group, canyonWorld.group, mountainWorld.group);
 
 // Skid marks pool (ring buffer behind rear tires during drifts)
 const SKID_MAX = 220;
@@ -232,33 +241,100 @@ playerGroup.add(gpuSpray.points);
 const gpuRain = createGpuRainSystem(1100);
 scene.add(gpuRain.points);
 
-const flameGeo = new THREE.ConeGeometry(0.09, 1, 8, 1, true).rotateX(Math.PI / 2).translate(0, 0, 0.5);
-const flameOuterMat = new THREE.MeshBasicMaterial({
-  color: new THREE.Color('#ff6a10').multiplyScalar(4.0),
+const gpuAmbient = createGpuAmbientSystem(260);
+scene.add(gpuAmbient.points);
+
+const flameGeo = new THREE.ConeGeometry(0.088, 1, 14, 1, true).rotateX(Math.PI / 2).translate(0, 0, 0.5);
+const flameUniforms = {
+  uTime: { value: 0 },
+  uBurn: { value: 0 },
+  uBoost: { value: 0 },
+  ...trackCurveUniforms,
+};
+const flamePlasmaMat = new THREE.ShaderMaterial({
+  uniforms: flameUniforms,
   transparent: true,
-  opacity: 0.85,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending,
+  side: THREE.DoubleSide,
+  vertexShader: `
+    varying vec2 vUv;
+    varying vec3 vNorm;
+    uniform float uTime, uBoost;
+    uniform float uAmpA, uFreqA, uAmpB, uFreqB, uElevA, uElevFreq, uBank;
+    void main() {
+      vUv = uv;
+      vNorm = normal;
+      vec3 t = position;
+      float tip = clamp(t.z, 0.0, 1.0);
+      float wobble = sin(uTime * 68.0 - tip * 12.0) * 0.014 * tip * (1.0 + uBoost * 0.8);
+      t.x += wobble;
+      vec4 mvPosition = modelMatrix * vec4(t, 1.0);
+      float bd = -mvPosition.z;
+      float bp = 8.0 + (transpose(mat3(viewMatrix)) * viewMatrix[3].xyz).z;
+      float cBd = uAmpA * (1.0 - cos(uFreqA * bd)) + uAmpB * (1.0 - cos(uFreqB * bd));
+      float cBp = uAmpA * (1.0 - cos(uFreqA * bp)) + uAmpB * (1.0 - cos(uFreqB * bp));
+      float dC = uAmpA * uFreqA * sin(uFreqA * bp) + uAmpB * uFreqB * sin(uFreqB * bp);
+      float bx = cBd - cBp - dC * (bd - bp);
+      float eBd = uElevA * sin(uElevFreq * bd);
+      float eBp = uElevA * sin(uElevFreq * bp);
+      float dE = uElevA * uElevFreq * cos(uElevFreq * bp);
+      float by = (eBd - eBp - dE * (bd - bp)) * smoothstep(0.0, 26.0, abs(bd - bp));
+      float curv = uAmpA * uFreqA * uFreqA * cos(uFreqA * bd) + uAmpB * uFreqB * uFreqB * cos(uFreqB * bd);
+      mvPosition.x += bx;
+      mvPosition.y += by + mvPosition.x * clamp(curv * uBank * 14.0, -0.07, 0.07);
+      gl_Position = projectionMatrix * viewMatrix * mvPosition;
+    }
+  `,
+  fragmentShader: `
+    varying vec2 vUv;
+    uniform float uTime, uBurn, uBoost;
+    void main() {
+      float z = clamp(1.0 - vUv.y, 0.0, 1.0); // 0 at tailpipe tip -> 1 at flame tail
+      float coreFade = pow(1.0 - z, 1.45);
+      float baseSmooth = smoothstep(0.0, 0.08, z);
+      float turb = 0.72 + 0.28 * sin(z * 22.0 - uTime * 54.0 + vUv.x * 12.56);
+      float diamonds = 0.55 + 0.45 * pow(max(0.0, sin(z * 24.0 - uTime * 42.0)), 4.0) * uBoost;
+      vec3 tipCol = mix(vec3(2.8, 3.6, 5.2), vec3(2.2, 4.8, 6.2), uBoost);
+      vec3 midCol = mix(vec3(4.5, 2.0, 0.35), vec3(1.4, 2.6, 5.5), uBoost * 0.72);
+      vec3 endCol = mix(vec3(3.2, 0.65, 0.08), vec3(4.8, 0.55, 2.6), uBoost);
+      vec3 col = z < 0.28 ? mix(tipCol, midCol, z / 0.28) : mix(midCol, endCol, (z - 0.28) / 0.72);
+      float alpha = coreFade * baseSmooth * turb * clamp(uBurn, 0.0, 1.6);
+      gl_FragColor = vec4(col * diamonds * (0.9 + uBoost * 0.45), alpha);
+    }
+  `,
+});
+
+// Subtle exhaust heat-haze shimmer planes (zero extra post-processing pass!)
+const heatGeo = new THREE.PlaneGeometry(0.42, 0.26);
+const heatMat = new THREE.MeshBasicMaterial({
+  map: puffTex,
+  color: new THREE.Color('#ffdfb0'),
+  transparent: true,
+  opacity: 0.0,
   blending: THREE.AdditiveBlending,
   depthWrite: false,
+  side: THREE.DoubleSide,
 });
-const flameInnerMat = new THREE.MeshBasicMaterial({
-  color: new THREE.Color('#19f0ff').multiplyScalar(5.0),
-  transparent: true,
-  opacity: 0.92,
-  blending: THREE.AdditiveBlending,
-  depthWrite: false,
-});
-bindTrackUniforms(flameOuterMat);
-bindTrackUniforms(flameInnerMat);
+bindTrackUniforms(heatMat);
+const heatPuffs: THREE.Mesh[] = [];
+for (const hx of [-0.48, 0.48]) {
+  const hp = new THREE.Mesh(heatGeo, heatMat);
+  hp.position.set(hx, 0.44, 2.62);
+  playerGroup.add(hp);
+  heatPuffs.push(hp);
+}
+
 const flames: THREE.Mesh[] = [];
-for (const x of [-0.55, -0.4, 0.4, 0.55]) {
-  [flameOuterMat, flameInnerMat].forEach((m, j) => {
-    const f = new THREE.Mesh(flameGeo, m);
-    f.position.set(x, 0.43, 2.38);
-    f.userData = { len: j ? 0.55 : 1.05, w: j ? 0.62 : 1.15 };
+for (const x of [-0.56, -0.40, 0.40, 0.56]) {
+  for (let j = 0; j < 2; j++) {
+    const f = new THREE.Mesh(flameGeo, flamePlasmaMat);
+    f.position.set(x, 0.425, 2.46);
+    f.userData = { len: j ? 0.58 : 1.08, w: j ? 0.64 : 1.08 };
     f.visible = false;
     playerGroup.add(f);
     flames.push(f);
-  });
+  }
 }
 
 // 100% GPU ballistic collision sparks (cooling blackbody glow + gravity in vertex shader)
@@ -276,6 +352,9 @@ function rebuildPlayerCar(): void {
     withWing: true,
   });
   playerGroup.add(playerCar.root);
+  const ez = playerCar.exhaustZ ?? 2.46;
+  flames.forEach((f) => (f.position.z = ez));
+  heatPuffs.forEach((hp) => (hp.position.z = ez + 0.24));
 }
 rebuildPlayerCar();
 
@@ -439,15 +518,27 @@ function updateCarEffects(): void {
   }
 
   const burn = st.boosting ? 1.55 : Math.min(1, Math.max(0, (st.a - 1) / 6));
-  flameOuterMat.color.set(st.boosting ? '#ff2a8a' : '#ff6a10').multiplyScalar(st.boosting ? 5.5 : 4.0);
+  const boostAmt = st.boosting ? 1.0 : 0.0;
+  flameUniforms.uTime.value = time;
+  flameUniforms.uBurn.value = burn;
+  flameUniforms.uBoost.value = boostAmt;
   flames.forEach((f, idx) => {
-    const flick = 0.78 + 0.22 * Math.sin(time * 83 + idx * 2.4) * Math.sin(time * 47 + idx);
+    const flick = 0.8 + 0.2 * Math.sin(time * 83 + idx * 2.4) * Math.sin(time * 47 + idx);
     f.visible = burn > 0.02;
     f.scale.set(
-      f.userData.w * (st.boosting ? 1.35 : 1),
-      f.userData.w * (st.boosting ? 1.35 : 1),
-      f.userData.len * flick * (0.3 + burn)
+      f.userData.w * (st.boosting ? 1.32 : 1),
+      f.userData.w * (st.boosting ? 1.32 : 1),
+      f.userData.len * flick * (0.28 + burn)
     );
+  });
+  // Subtle undulating heat-haze shimmer behind quad tailpipes
+  heatMat.opacity = burn > 0.08 ? Math.min(0.16, burn * 0.095) : 0;
+  heatMat.color.set(st.boosting ? '#a8e8ff' : '#ffe2b8');
+  heatPuffs.forEach((hp, idx) => {
+    const wave = Math.sin(time * 28 + idx * 2.1);
+    hp.visible = burn > 0.08;
+    hp.scale.set(1.0 + 0.16 * wave, 0.92 + 0.18 * Math.cos(time * 34 + idx), 1);
+    hp.position.y = 0.44 + 0.03 * Math.abs(wave);
   });
 }
 
@@ -473,9 +564,10 @@ function updateWorld(): void {
     sunLight.intensity = look.sunIntensity;
     wetUniforms.uWet.value = look.wetness;
 
-    const useCoastal = trackParams.theme !== 'alpine';
-    coastalWorld.group.visible = useCoastal;
-    mountainWorld.group.visible = !useCoastal;
+    const theme = trackParams.theme;
+    coastalWorld.group.visible = theme === 'coast';
+    canyonWorld.group.visible = theme === 'canyon';
+    mountainWorld.group.visible = theme === 'alpine';
     roadMesh.scale.x = trackParams.roadWidth / 16.0;
 
     spotLeft.intensity = spotRight.intensity = look.night ? 14 : 0;
@@ -485,26 +577,53 @@ function updateWorld(): void {
     });
     const lampIntensity = look.night ? 6.8 : look.rain > 0.5 ? 3.2 : 0.35;
     const neonIntensity = look.night ? 5.2 : look.rain > 0.5 ? 1.8 : 0.28;
+    const bbIntensity = look.night ? 1.45 : look.rain > 0.5 ? 0.95 : 0.32;
     coastalWorld.lampMaterials.forEach((mat) => (mat.emissiveIntensity = lampIntensity));
     coastalWorld.neonMaterials.forEach((mat) => (mat.emissiveIntensity = neonIntensity));
+    coastalWorld.billboardMaterials.forEach((mat) => (mat.emissiveIntensity = bbIntensity));
+    canyonWorld.lampMaterials.forEach((mat) => (mat.emissiveIntensity = lampIntensity));
+    canyonWorld.billboardMaterials.forEach((mat) => (mat.emissiveIntensity = bbIntensity));
     mountainWorld.lampMaterials.forEach((mat) => (mat.emissiveIntensity = lampIntensity));
   }
 
-  if (coastalWorld.group.visible && coastalWorld.ocean) {
-    coastalWorld.ocean.update(time, look.oceanColor, look.oceanDeep, look.night);
-  }
-  if (coastalWorld.group.visible && coastalWorld.lighthouses) {
-    coastalWorld.lighthouses.forEach((lh, idx) => {
-      lh.beamPivot.rotation.y = time * 0.9 + idx * 1.4;
-      lh.beaconMat.emissiveIntensity = look.night > 0.5 ? 9.5 : look.rain > 0.5 ? 5.5 : 2.2;
-      lh.beamPivot.visible = look.night > 0.2 || look.rain > 0.2;
-    });
+  // Living world animation (zero per-frame allocations)
+  sky.update(time);
+  envTimeUniforms.uWindTime.value = time;
+  envTimeUniforms.uWindAmp.value = look.rain > 0.5 ? 1.45 : 1.0;
+  gpuAmbient.update(time, camera.position, trackParams.theme, look.night);
+
+  if (coastalWorld.group.visible) {
+    if (coastalWorld.ocean) {
+      coastalWorld.ocean.update(time, look.oceanColor, look.oceanDeep, look.night);
+    }
+    if (coastalWorld.lighthouses) {
+      coastalWorld.lighthouses.forEach((lh, idx) => {
+        lh.beamPivot.rotation.y = time * 0.9 + idx * 1.4;
+        lh.beaconMat.emissiveIntensity = look.night > 0.5 ? 9.5 : look.rain > 0.5 ? 5.5 : 2.2;
+        lh.beamPivot.visible = look.night > 0.2 || look.rain > 0.2;
+      });
+    }
+    // Subtle breathing wave across Miami Art-Deco neon skyline strips
+    const baseNeon = look.night ? 5.2 : look.rain > 0.5 ? 1.8 : 0.28;
+    if (look.night > 0.2 || look.rain > 0.2) {
+      coastalWorld.neonMaterials.forEach((mat, idx) => {
+        mat.emissiveIntensity = baseNeon * (0.86 + 0.18 * Math.sin(time * 2.4 + idx * 1.3));
+      });
+    }
   }
 
-  const activeWorld = coastalWorld.group.visible ? coastalWorld : mountainWorld;
-  const viewFar = look.night > 0.5 ? 260 : 350;
+  const activeWorld =
+    trackParams.theme === 'coast'
+      ? coastalWorld
+      : trackParams.theme === 'canyon'
+      ? canyonWorld
+      : mountainWorld;
+  const viewFar = look.night > 0.5 ? 260 : 360;
   for (const c of activeWorld.chunks) {
     c.mesh.visible = (c.n + 1) * 200 > st.d - 25 && c.n * 200 < st.d + viewFar;
+  }
+  for (const lm of activeWorld.landmarks) {
+    lm.obj.visible = lm.d > st.d - 55 && lm.d < st.d + viewFar + 40;
   }
   activeWorld.boostMeshes.forEach((bm, idx) => {
     const padD = boostPads[idx].d;
@@ -589,6 +708,7 @@ function renderReflections(): void {
   roadMesh.visible = false;
   skidMesh.visible = false;
   coastalWorld.strips.forEach((s) => (s.visible = false));
+  canyonWorld.strips.forEach((s) => (s.visible = false));
   mountainWorld.strips.forEach((s) => (s.visible = false));
   renderer.setRenderTarget(reflectionRT);
   renderer.render(scene, mirrorCam);
@@ -596,6 +716,7 @@ function renderReflections(): void {
   roadMesh.visible = true;
   skidMesh.visible = true;
   coastalWorld.strips.forEach((s) => (s.visible = true));
+  canyonWorld.strips.forEach((s) => (s.visible = true));
   mountainWorld.strips.forEach((s) => (s.visible = true));
 }
 
@@ -644,8 +765,12 @@ function renderFrame(): void {
 
   const braking = st.i > 0 && Boolean(rec[st.i - 1] & 8);
   const night = look.night;
-  playerCar.tailMaterials.forEach((mat) => {
-    mat.emissiveIntensity = braking ? 9.5 : night ? 5.0 : 3.2;
+  playerCar.tailMaterials.forEach((mat, idx) => {
+    if (idx === 0) {
+      mat.emissiveIntensity = braking ? 8.2 : night ? 4.4 : 2.8;
+    } else {
+      mat.emissiveIntensity = braking ? 12.5 : night ? 3.2 : 1.6;
+    }
   });
 
   if (scene.fog instanceof THREE.Fog) {
@@ -1104,6 +1229,7 @@ function closeHubAndApply(): void {
   trkSelect.value = trk;
   wxSelect.value = WX_ORDER[wxIndex];
   coastalWorld.rebuildGates(RACE_MODES[raceModeId]);
+  canyonWorld.rebuildGates(RACE_MODES[raceModeId]);
   mountainWorld.rebuildGates(RACE_MODES[raceModeId]);
   cw = 0; // trigger resize for quality change
   handleResize();
@@ -1188,6 +1314,7 @@ finishSwitchBtn.onclick = () => {
   }
   refreshBest();
   coastalWorld.rebuildGates(RACE_MODES[raceModeId]);
+  canyonWorld.rebuildGates(RACE_MODES[raceModeId]);
   mountainWorld.rebuildGates(RACE_MODES[raceModeId]);
   restartRace();
 };
@@ -1202,6 +1329,7 @@ modeSelect.onchange = () => {
   }
   refreshBest();
   coastalWorld.rebuildGates(RACE_MODES[raceModeId]);
+  canyonWorld.rebuildGates(RACE_MODES[raceModeId]);
   mountainWorld.rebuildGates(RACE_MODES[raceModeId]);
   restartRace();
   modeSelect.blur();

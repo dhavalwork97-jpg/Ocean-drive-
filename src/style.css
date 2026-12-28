@@ -782,9 +782,33 @@ input[type='range'] {
 }
 
 @media (max-width: 720px) {
+  #score {
+    max-width: calc(100vw - 140px);
+    font-size: 12px;
+    padding: 6px 10px;
+  }
   #progress-wrap {
+    left: 12px;
+    transform: none;
     top: calc(56px + env(safe-area-inset-top, 0px));
-    width: min(260px, 60vw);
+    width: calc(100vw - 168px);
+    min-width: 140px;
+  }
+  #export-box {
+    top: calc(70px + env(safe-area-inset-top, 0px));
+    padding: 3px;
+  }
+  #menu-open-btn,
+  #mute-btn,
+  #radio-btn,
+  #export-toggle {
+    font-size: 11px;
+    padding: 5px 8px;
+  }
+  #msg {
+    top: 27%;
+    font-size: 22px;
+    padding: 0 12px;
   }
   #t {
     display: none;
@@ -795,6 +819,6 @@ input[type='range'] {
   }
   #stick,
   #right-controls {
-    bottom: calc(122px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(146px + env(safe-area-inset-bottom, 0px));
   }
 }

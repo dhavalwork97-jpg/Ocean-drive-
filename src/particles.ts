@@ -304,3 +304,117 @@ export function createGpuRainSystem(count = 1100): GpuRainSystem {
     },
   };
 }
+
+export interface GpuAmbientSystem {
+  points: THREE.Points;
+  update: (time: number, camPos: THREE.Vector3, theme: 'coast' | 'canyon' | 'alpine', night: number) => void;
+}
+
+/**
+ * 100% GPU ambient environmental particles (zero CPU loops per frame):
+ * - Ocean Coast: drifting shoreline sea-spray mist hovering above the waves
+ * - Sunset Canyon: warm sunlit desert dust motes across the pass
+ * - Alpine Pass: delicate drifting snow flurries
+ */
+export function createGpuAmbientSystem(count = 260): GpuAmbientSystem {
+  const pos = new Float32Array(count * 3);
+  const seeds = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    pos[i * 3] = Math.random(); // lateral normalized
+    pos[i * 3 + 1] = Math.random(); // height normalized
+    pos[i * 3 + 2] = -Math.random() * 140; // z offset ahead
+    seeds[i * 3] = Math.random(); // phase
+    seeds[i * 3 + 1] = 0.65 + Math.random() * 0.7; // speed factor
+    seeds[i * 3 + 2] = 0.6 + Math.random() * 0.8; // size factor
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 3));
+
+  const uniforms = {
+    uTime: { value: 0 },
+    uCamZ: { value: 0 },
+    uTheme: { value: 0 }, // 0 = coast spray, 1 = canyon dust, 2 = alpine snow
+    uNight: { value: 0 },
+    ...trackCurveUniforms,
+  };
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    transparent: true,
+    depthWrite: false,
+    vertexShader: `
+      attribute vec3 aSeed;
+      uniform float uTime, uCamZ, uTheme, uNight;
+      uniform float uAmpA, uFreqA, uAmpB, uFreqB, uElevA, uElevFreq, uBank;
+      varying float vAlpha;
+      varying vec3 vColor;
+      void main() {
+        float zSpan = 140.0;
+        float wz = -mod(-position.z - uCamZ, zSpan) + uCamZ - 6.0;
+        float ph = aSeed.x * 6.2831;
+        float wx = 0.0;
+        float wy = 0.0;
+        float size = 12.0;
+
+        if (uTheme < 0.5) {
+          // Coastal shoreline sea-spray mist drifting gently off the surf
+          float age = fract(uTime * 0.22 * aSeed.y + aSeed.x);
+          wx = 16.5 + position.x * 11.0 - age * 4.2 + sin(uTime * 0.8 + ph) * 1.2;
+          wy = -0.1 + age * 4.8 * (0.6 + position.y * 0.6);
+          size = mix(42.0, 96.0, age) * aSeed.z;
+          vAlpha = smoothstep(0.0, 0.25, age) * (1.0 - smoothstep(0.45, 1.0, age)) * mix(0.26, 0.14, uNight);
+          vColor = mix(vec3(0.84, 0.94, 0.99), vec3(0.32, 0.44, 0.66), uNight);
+        } else if (uTheme < 1.5) {
+          // Warm sunlit desert dust motes across Sunset Canyon
+          wx = (position.x - 0.5) * 44.0 + sin(uTime * 0.45 * aSeed.y + ph) * 3.0;
+          wy = 0.6 + mod(position.y * 16.0 + uTime * 0.35 * aSeed.y, 16.0);
+          size = 16.0 * aSeed.z;
+          vAlpha = mix(0.38, 0.18, uNight) * (0.45 + 0.55 * sin(uTime * 1.6 + ph));
+          vColor = mix(vec3(0.98, 0.82, 0.58), vec3(0.82, 0.46, 0.32), uNight);
+        } else {
+          // Drifting snow flurries in Alpine Pass
+          wx = (position.x - 0.5) * 48.0 + sin(uTime * 0.9 * aSeed.y + ph) * 2.4;
+          wy = mod(position.y * 22.0 - uTime * (2.6 * aSeed.y), 22.0);
+          size = 15.0 * aSeed.z;
+          vAlpha = mix(0.68, 0.44, uNight) * (0.5 + 0.5 * aSeed.x);
+          vColor = mix(vec3(0.95, 0.98, 1.0), vec3(0.68, 0.78, 0.95), uNight);
+        }
+
+        vec4 wp = vec4(wx, wy, wz, 1.0);
+        ${CURVE_VERTEX_SNIPPET}
+        vec4 mv = viewMatrix * wp;
+        gl_Position = projectionMatrix * mv;
+        float fade = smoothstep(2.0, 12.0, -mv.z) * (1.0 - smoothstep(90.0, 138.0, -mv.z));
+        vAlpha *= fade;
+        gl_PointSize = clamp(size / max(-mv.z, 2.0), 1.5, 48.0);
+      }
+    `,
+    fragmentShader: `
+      varying float vAlpha;
+      varying vec3 vColor;
+      void main() {
+        if (vAlpha < 0.01) discard;
+        vec2 c = gl_PointCoord - 0.5;
+        float r = length(c) * 2.0;
+        if (r > 1.0) discard;
+        float soft = pow(1.0 - r, 1.8);
+        gl_FragColor = vec4(vColor, soft * vAlpha);
+      }
+    `,
+  });
+
+  const points = new THREE.Points(geo, mat);
+  points.frustumCulled = false;
+  return {
+    points,
+    update(time: number, camPos: THREE.Vector3, theme: 'coast' | 'canyon' | 'alpine', night: number) {
+      uniforms.uTime.value = time;
+      uniforms.uCamZ.value = camPos.z;
+      uniforms.uTheme.value = theme === 'coast' ? 0 : theme === 'canyon' ? 1 : 2;
+      uniforms.uNight.value = night;
+    },
+  };
+}
+
