@@ -33,11 +33,7 @@
     <div class="panel" id="spd"><b id="v">0</b> <span>mph</span></div>
 
     <div class="panel" id="export-box">
-      <button id="menu-open-btn" type="button" title="Maps, Garage & Leaderboards">
-        Maps &amp; Garage
-      </button>
-      <button id="mute-btn" type="button" title="Toggle Audio (M)">Sound On</button>
-      <button id="radio-btn" type="button" title="Toggle Synthwave Radio (R)">Radio Off</button>
+      <button id="menu-open-btn" type="button" title="Pause: maps, garage, sound and restart">❚❚ Pause</button>
       <button id="export-toggle" type="button" title="Export procedural 3D meshes as .glb">
         Export .GLB
       </button>
@@ -81,6 +77,12 @@
           <button type="button" class="tab-btn active" data-tab="maps">Maps</button>
           <button type="button" class="tab-btn" data-tab="garage">Garage</button>
           <button type="button" class="tab-btn" data-tab="records">Top 5</button>
+        </div>
+
+        <div id="pause-actions">
+          <button type="button" id="reset">New race</button>
+          <button id="mute-btn" type="button" title="Toggle Audio (M)">Sound On</button>
+          <button id="radio-btn" type="button" title="Toggle Synthwave Radio (R)">Radio Off</button>
         </div>
 
         <div class="tab-panel" id="tab-maps">
@@ -180,7 +182,6 @@
           <option value="rain">Rain</option>
           <option value="night">Night</option>
         </select>
-        <button type="button" id="reset">New race</button>
       </div>
     </div>
 

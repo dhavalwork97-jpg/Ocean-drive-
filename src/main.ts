@@ -921,10 +921,10 @@ function draw(): void {
   camera.updateProjectionMatrix();
   camera.position.set(
     st.cx + Math.sin(time * 55) * sk,
-    3.15 + Math.sin(time * 71) * sk * 0.6,
+    3.75 + Math.sin(time * 71) * sk * 0.6,
     -st.d + 7.5 + st.lag
   );
-  aimVec.set(st.x * 0.72 + st.cx * 0.28, 1.05, -st.d - 7.5);
+  aimVec.set(st.x * 0.72 + st.cx * 0.28, 0.95, -st.d - 9);
   camera.lookAt(aimVec);
   camera.rotation.z += -st.steer * fast * 0.035;
 
@@ -1256,7 +1256,11 @@ seekEl.oninput = (e) => {
   finishCardEl.hidden = true;
   seek(Number((e.target as HTMLInputElement).value));
 };
-resetBtn.onclick = restartRace;
+resetBtn.onclick = () => {
+  hubBackdrop.hidden = true;
+  restartRace();
+  setPlaying(true);
+};
 finishRetryBtn.onclick = restartRace;
 finishSwitchBtn.onclick = () => {
   raceModeId = raceModeId === 'sprint' ? 'laps' : 'sprint';

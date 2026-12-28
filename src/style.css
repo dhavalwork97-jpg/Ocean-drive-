@@ -828,3 +828,63 @@ input[type='range'] {
 #export-menu {
   display: none !important;
 }
+
+/* Racing view: settings live in the pause menu, controls sit low and see-through */
+#ui {
+  display: none;
+}
+#pause-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+#pause-actions button {
+  min-height: 40px;
+  padding: 8px 14px;
+}
+#menu-open-btn {
+  min-height: 40px;
+  min-width: 80px;
+}
+#stick,
+#right-controls {
+  bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+}
+#stick {
+  width: 104px;
+  height: 104px;
+  opacity: 0.75;
+}
+#nitro-wrap {
+  width: 150px;
+}
+#btn-nitro {
+  width: 52px;
+  height: 52px;
+}
+#btn-brake {
+  width: 60px;
+  height: 60px;
+}
+#btn-gas {
+  width: 76px;
+  height: 76px;
+}
+#pedals button {
+  opacity: 0.75;
+}
+
+/* Show touch joystick and pedal buttons only on mobile/touch devices */
+#stick,
+#pedals {
+  display: none;
+}
+@media (hover: none) and (pointer: coarse), (max-width: 720px) {
+  #stick {
+    display: grid;
+  }
+  #pedals {
+    display: flex;
+  }
+}
