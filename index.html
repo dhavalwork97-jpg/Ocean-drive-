@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230d1d30'/><circle cx='16' cy='15' r='9' fill='%23ff4f87'/><path d='M3 20h26v9H3z' fill='%2318b7ad'/></svg>" />
+    <title>Ocean Drive — Horizon</title>
+  </head>
+  <body>
+    <div id="canvas-host"></div>
+
+    <!-- Top Left HUD -->
+    <div class="panel" id="score">P1/6 · 0 pts</div>
+
+    <!-- Top Center Race Progress Bar -->
+    <div class="panel" id="progress-wrap" aria-label="Race progress">
+      <div id="progress-meta">
+        <span id="mode-badge">SPRINT 100%</span>
+        <span id="progress-pct">0%</span>
+      </div>
+      <div id="progress-track">
+        <div id="progress-fill"></div>
+        <div id="rival-pips"></div>
+        <div id="player-pip"></div>
+      </div>
+    </div>
+
+    <div id="msg" role="status"></div>
+    <div id="combo-badge" hidden>COMBO x2</div>
+    <div id="draft-badge" hidden>⚡ DRAFTING</div>
+
+    <!-- Top Right Speedometer & Quick Tools -->
+    <div class="panel" id="spd"><b id="v">0</b> <span>mph</span></div>
+
+    <div class="panel" id="export-box">
+      <button id="menu-open-btn" type="button" title="Maps, Garage & Leaderboards">
+        Maps &amp; Garage
+      </button>
+      <button id="mute-btn" type="button" title="Toggle Audio (M)">Sound On</button>
+      <button id="radio-btn" type="button" title="Toggle Synthwave Radio (R)">Radio Off</button>
+      <button id="export-toggle" type="button" title="Export procedural 3D meshes as .glb">
+        Export .GLB
+      </button>
+      <div id="export-menu" hidden>
+        <button type="button" data-export="car">Car (.glb)</button>
+        <button type="button" data-export="palm">Palm Tree (.glb)</button>
+        <button type="button" data-export="pine">Pine Tree (.glb)</button>
+        <button type="button" data-export="hill">Coastal Hill (.glb)</button>
+        <button type="button" data-export="all">All Meshes (.glb)</button>
+      </div>
+    </div>
+
+    <!-- Touch Joystick -->
+    <div id="stick" aria-label="Steering joystick"><i></i></div>
+
+    <!-- Right-side Nitro Bar + Pedals -->
+    <div id="right-controls">
+      <div id="nitro-wrap">
+        <div id="nitro-label">NITRO</div>
+        <div id="nitro-bar"><div id="nitro-fill"></div></div>
+      </div>
+      <div id="pedals">
+        <button type="button" data-k="16" id="btn-nitro">Nitro</button>
+        <button type="button" data-k="8" id="btn-brake">Brake</button>
+        <button type="button" data-k="4" id="btn-gas">Gas</button>
+      </div>
+    </div>
+
+    <!-- Game Hub Modal: Maps / Garage / Top 5 Leaderboard -->
+    <div id="hub-backdrop" hidden>
+      <div class="panel" id="hub-modal">
+        <div id="hub-header">
+          <div>
+            <div id="hub-title">OCEAN DRIVE</div>
+            <div id="hub-sub">Select your map, car, mode &amp; weather</div>
+          </div>
+          <button type="button" id="hub-close" aria-label="Close menu">✕</button>
+        </div>
+
+        <div id="hub-tabs">
+          <button type="button" class="tab-btn active" data-tab="maps">Maps</button>
+          <button type="button" class="tab-btn" data-tab="garage">Garage</button>
+          <button type="button" class="tab-btn" data-tab="records">Top 5</button>
+        </div>
+
+        <div class="tab-panel" id="tab-maps">
+          <div id="map-cards"></div>
+          <div class="hub-row">
+            <div class="hub-group">
+              <span class="hub-lbl">Mode</span>
+              <div class="pill-row" id="hub-mode-pills">
+                <button type="button" data-hub-mode="sprint" class="pill active">Sprint 100%</button>
+                <button type="button" data-hub-mode="laps" class="pill">2 Laps</button>
+              </div>
+            </div>
+            <div class="hub-group">
+              <span class="hub-lbl">Weather</span>
+              <div class="pill-row" id="hub-wx-pills">
+                <button type="button" data-hub-wx="clear" class="pill active">Clear</button>
+                <button type="button" data-hub-wx="rain" class="pill">Rain</button>
+                <button type="button" data-hub-wx="night" class="pill">Night</button>
+              </div>
+            </div>
+            <div class="hub-group">
+              <span class="hub-lbl">Quality</span>
+              <div class="pill-row" id="hub-qual-pills">
+                <button type="button" data-hub-qual="low" class="pill">Low</button>
+                <button type="button" data-hub-qual="balanced" class="pill active">Balanced</button>
+                <button type="button" data-hub-qual="ultra" class="pill">Ultra</button>
+              </div>
+            </div>
+            <div class="hub-group">
+              <span class="hub-lbl">Tone Map</span>
+              <div class="pill-row" id="hub-tm-pills">
+                <button type="button" data-hub-tm="aces" class="pill active">ACES Filmic</button>
+                <button type="button" data-hub-tm="agx" class="pill">AgX</button>
+                <button type="button" data-hub-tm="uncharted2" class="pill">Uncharted 2</button>
+              </div>
+            </div>
+            <div class="hub-group">
+              <span class="hub-lbl">Exposure <b id="hub-exp-val">1.05</b></span>
+              <input id="hub-exp" type="range" min="0.6" max="1.8" step="0.05" value="1.05" aria-label="Exposure" style="width:140px;flex:none;" />
+            </div>
+            <div class="hub-group">
+              <span class="hub-lbl">Bloom <b id="hub-bloom-val">1.00</b></span>
+              <input id="hub-bloom" type="range" min="0" max="1.6" step="0.05" value="1.0" aria-label="Bloom intensity" style="width:140px;flex:none;" />
+            </div>
+          </div>
+        </div>
+
+        <div class="tab-panel" id="tab-garage" hidden>
+          <div id="car-cards"></div>
+          <div class="hub-group" style="margin-top: 12px;">
+            <span class="hub-lbl">Paint Finish</span>
+            <div id="paint-swatches"></div>
+          </div>
+        </div>
+
+        <div class="tab-panel" id="tab-records" hidden>
+          <div id="records-head"></div>
+          <div id="records-list"></div>
+        </div>
+
+        <div id="hub-footer">
+          <button type="button" id="hub-race-btn">RACE NOW</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Finish Results Card -->
+    <div class="panel" id="finish-card" hidden>
+      <div id="finish-place">P1</div>
+      <div id="finish-title">RACE COMPLETE!</div>
+      <div id="finish-record" hidden>★ NEW RECORD!</div>
+      <div id="finish-stats"></div>
+      <div id="finish-actions">
+        <button type="button" id="finish-retry">Race Again</button>
+        <button type="button" id="finish-switch">Switch Mode</button>
+        <button type="button" id="finish-maps">Maps</button>
+      </div>
+    </div>
+
+    <!-- Bottom Quick Bar -->
+    <div class="panel" id="ui">
+      <div class="row">
+        <button type="button" id="play">Pause</button>
+        <input id="seek" type="range" min="0" max="180" step="0.1" value="0" aria-label="Time" />
+        <span id="t">0.0 s</span>
+        <select id="mode" aria-label="Race mode">
+          <option value="sprint">Sprint 100%</option>
+          <option value="laps">2 Laps</option>
+        </select>
+        <select id="trk" aria-label="Track">
+          <option value="sweeper">Ocean Coast</option>
+          <option value="twisty">Sunset Canyon</option>
+          <option value="mountain">Alpine Pass</option>
+        </select>
+        <select id="wx" aria-label="Weather">
+          <option value="clear">Clear</option>
+          <option value="rain">Rain</option>
+          <option value="night">Night</option>
+        </select>
+        <button type="button" id="reset">New race</button>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
