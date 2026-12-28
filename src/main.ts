@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import './style.css';
+import { bindExportMenu } from './ui/exportMenu';
+import { bindControls } from './input';
+import { createExhaust } from './effects/exhaust';
+import { byId, scoreEl, msgEl, comboBadgeEl, draftBadgeEl, spdEl, timeEl, seekEl, playBtn, modeSelect, trkSelect, wxSelect, resetBtn, muteBtn, radioBtn, nitroFillEl, modeBadgeEl, progressPctEl, progressFillEl, playerPipEl, finishCardEl, finishPlaceEl, finishRecordEl, finishStatsEl, finishRetryBtn, finishSwitchBtn, finishMapsBtn, hubBackdrop, menuOpenBtn, hubCloseBtn, hubRaceBtn, mapCardsEl, carCardsEl, paintSwatchesEl, recordsHeadEl, recordsListEl } from './ui/dom';
 import { GameAudio } from './audio';
 import {
   buildBoostPads,
@@ -27,7 +31,6 @@ import {
   WEATHER_LOOK,
   WX_ORDER,
 } from './config';
-import { exportProceduralGLB } from './exportGlb';
 import { createFreshState, stepSimulation } from './physics';
 import {
   createGpuAmbientSystem,
@@ -49,13 +52,11 @@ import {
   envTimeUniforms,
   patchRoadCurvature,
   setTrackCurveUniforms,
-  trackCurveUniforms,
   type WetRoadUniforms,
 } from './shaders';
 import { createHighwayTexture, createSoftPuffTexture, SURFACES } from './textures';
 import type {
   CarId,
-  ExportTarget,
   GhostSample,
   QualityLevel,
   RaceMode,
@@ -65,11 +66,6 @@ import type {
   WeatherMode,
 } from './types';
 
-function byId<T extends HTMLElement>(id: string): T {
-  const el = document.getElementById(id);
-  if (!el) throw new Error(`Missing element #${id}`);
-  return el as T;
-}
 
 // Persistent settings
 let trk: TrackId = 'sweeper';
@@ -248,98 +244,7 @@ scene.add(gpuRain.points);
 const gpuAmbient = createGpuAmbientSystem(260);
 scene.add(gpuAmbient.points);
 
-const flameGeo = new THREE.ConeGeometry(0.088, 1, 14, 1, true).rotateX(Math.PI / 2).translate(0, 0, 0.5);
-const flameUniforms = {
-  uTime: { value: 0 },
-  uBurn: { value: 0 },
-  uBoost: { value: 0 },
-  ...trackCurveUniforms,
-};
-const flamePlasmaMat = new THREE.ShaderMaterial({
-  uniforms: flameUniforms,
-  transparent: true,
-  depthWrite: false,
-  blending: THREE.AdditiveBlending,
-  side: THREE.DoubleSide,
-  vertexShader: `
-    varying vec2 vUv;
-    varying vec3 vNorm;
-    uniform float uTime, uBoost;
-    uniform float uAmpA, uFreqA, uAmpB, uFreqB, uElevA, uElevFreq, uBank;
-    void main() {
-      vUv = uv;
-      vNorm = normal;
-      vec3 t = position;
-      float tip = clamp(t.z, 0.0, 1.0);
-      float wobble = sin(uTime * 68.0 - tip * 12.0) * 0.014 * tip * (1.0 + uBoost * 0.8);
-      t.x += wobble;
-      vec4 mvPosition = modelMatrix * vec4(t, 1.0);
-      float bd = -mvPosition.z;
-      float bp = 8.0 + (transpose(mat3(viewMatrix)) * viewMatrix[3].xyz).z;
-      float cBd = uAmpA * (1.0 - cos(uFreqA * bd)) + uAmpB * (1.0 - cos(uFreqB * bd));
-      float cBp = uAmpA * (1.0 - cos(uFreqA * bp)) + uAmpB * (1.0 - cos(uFreqB * bp));
-      float dC = uAmpA * uFreqA * sin(uFreqA * bp) + uAmpB * uFreqB * sin(uFreqB * bp);
-      float bx = cBd - cBp - dC * (bd - bp);
-      float eBd = uElevA * sin(uElevFreq * bd);
-      float eBp = uElevA * sin(uElevFreq * bp);
-      float dE = uElevA * uElevFreq * cos(uElevFreq * bp);
-      float by = (eBd - eBp - dE * (bd - bp)) * smoothstep(0.0, 26.0, abs(bd - bp));
-      float curv = uAmpA * uFreqA * uFreqA * cos(uFreqA * bd) + uAmpB * uFreqB * uFreqB * cos(uFreqB * bd);
-      mvPosition.x += bx;
-      mvPosition.y += by + mvPosition.x * clamp(curv * uBank * 14.0, -0.07, 0.07);
-      gl_Position = projectionMatrix * viewMatrix * mvPosition;
-    }
-  `,
-  fragmentShader: `
-    varying vec2 vUv;
-    uniform float uTime, uBurn, uBoost;
-    void main() {
-      float z = clamp(1.0 - vUv.y, 0.0, 1.0); // 0 at tailpipe tip -> 1 at flame tail
-      float coreFade = pow(1.0 - z, 1.45);
-      float baseSmooth = smoothstep(0.0, 0.08, z);
-      float turb = 0.72 + 0.28 * sin(z * 22.0 - uTime * 54.0 + vUv.x * 12.56);
-      float diamonds = 0.55 + 0.45 * pow(max(0.0, sin(z * 24.0 - uTime * 42.0)), 4.0) * uBoost;
-      vec3 tipCol = mix(vec3(2.8, 3.6, 5.2), vec3(2.2, 4.8, 6.2), uBoost);
-      vec3 midCol = mix(vec3(4.5, 2.0, 0.35), vec3(1.4, 2.6, 5.5), uBoost * 0.72);
-      vec3 endCol = mix(vec3(3.2, 0.65, 0.08), vec3(4.8, 0.55, 2.6), uBoost);
-      vec3 col = z < 0.28 ? mix(tipCol, midCol, z / 0.28) : mix(midCol, endCol, (z - 0.28) / 0.72);
-      float alpha = coreFade * baseSmooth * turb * clamp(uBurn, 0.0, 1.6);
-      gl_FragColor = vec4(col * diamonds * (0.9 + uBoost * 0.45), alpha);
-    }
-  `,
-});
-
-// Subtle exhaust heat-haze shimmer planes (zero extra post-processing pass!)
-const heatGeo = new THREE.PlaneGeometry(0.42, 0.26);
-const heatMat = new THREE.MeshBasicMaterial({
-  map: puffTex,
-  color: new THREE.Color('#ffdfb0'),
-  transparent: true,
-  opacity: 0.0,
-  blending: THREE.AdditiveBlending,
-  depthWrite: false,
-  side: THREE.DoubleSide,
-});
-bindTrackUniforms(heatMat);
-const heatPuffs: THREE.Mesh[] = [];
-for (const hx of [-0.48, 0.48]) {
-  const hp = new THREE.Mesh(heatGeo, heatMat);
-  hp.position.set(hx, 0.44, 2.62);
-  playerGroup.add(hp);
-  heatPuffs.push(hp);
-}
-
-const flames: THREE.Mesh[] = [];
-for (const x of [-0.56, -0.40, 0.40, 0.56]) {
-  for (let j = 0; j < 2; j++) {
-    const f = new THREE.Mesh(flameGeo, flamePlasmaMat);
-    f.position.set(x, 0.425, 2.46);
-    f.userData = { len: j ? 0.58 : 1.08, w: j ? 0.64 : 1.08 };
-    f.visible = false;
-    playerGroup.add(f);
-    flames.push(f);
-  }
-}
+const { flameUniforms, heatMat, heatPuffs, flames } = createExhaust(playerGroup, puffTex);
 
 // 100% GPU ballistic collision sparks (cooling blackbody glow + gravity in vertex shader)
 const gpuSparks = createGpuSparkSystem(280);
@@ -625,7 +530,7 @@ function updateWorld(): void {
     fogPass.uniforms.uHaze.value.set(hz.r, hz.g, hz.b);
     fogPass.uniforms.uDen.value = look.density;
     fogPass.uniforms.uRain.value = look.rain;
-    fogPass.uniforms.uGlow.value = look.night * 0.58;
+    fogPass.uniforms.uGlow.value = look.night * 0.22;
 
     hemiLight.color.set(look.night > 0.5 ? '#6e84cc' : '#ffffff');
     hemiLight.groundColor.set(look.night > 0.5 ? '#1a1426' : '#6d6a5c');
@@ -639,7 +544,7 @@ function updateWorld(): void {
     mountainWorld.group.visible = theme === 'alpine';
     roadMesh.scale.x = trackParams.roadWidth / 16.0;
 
-    spotLeft.intensity = spotRight.intensity = look.night ? 14 : 0;
+    spotLeft.intensity = spotRight.intensity = look.night ? 24 : look.rain ? 9 : 0;
     rimPink.intensity = rimCyan.intensity = look.night ? 2.8 : look.rain > 0.5 ? 0.9 : 0;
     rearRimFill.intensity = look.night ? 2.6 : look.rain > 0.5 ? 1.1 : 0;
     playerCar.headMaterials.forEach((mat) => {
@@ -871,44 +776,6 @@ function renderFrame(): void {
 }
 
 // DOM refs
-const scoreEl = byId('score');
-const msgEl = byId('msg');
-const comboBadgeEl = byId('combo-badge');
-const draftBadgeEl = byId('draft-badge');
-const spdEl = byId('v');
-const timeEl = byId('t');
-const seekEl = byId<HTMLInputElement>('seek');
-const playBtn = byId<HTMLButtonElement>('play');
-const modeSelect = byId<HTMLSelectElement>('mode');
-const trkSelect = byId<HTMLSelectElement>('trk');
-const wxSelect = byId<HTMLSelectElement>('wx');
-const resetBtn = byId<HTMLButtonElement>('reset');
-const muteBtn = byId<HTMLButtonElement>('mute-btn');
-const radioBtn = byId<HTMLButtonElement>('radio-btn');
-const nitroFillEl = byId('nitro-fill');
-const modeBadgeEl = byId('mode-badge');
-const progressPctEl = byId('progress-pct');
-const progressFillEl = byId('progress-fill');
-const playerPipEl = byId('player-pip');
-const finishCardEl = byId('finish-card');
-const finishPlaceEl = byId('finish-place');
-const finishRecordEl = byId('finish-record');
-const finishStatsEl = byId('finish-stats');
-const finishRetryBtn = byId<HTMLButtonElement>('finish-retry');
-const finishSwitchBtn = byId<HTMLButtonElement>('finish-switch');
-const finishMapsBtn = byId<HTMLButtonElement>('finish-maps');
-
-// Hub Modal refs
-const hubBackdrop = byId('hub-backdrop');
-const menuOpenBtn = byId<HTMLButtonElement>('menu-open-btn');
-const hubCloseBtn = byId<HTMLButtonElement>('hub-close');
-const hubRaceBtn = byId<HTMLButtonElement>('hub-race-btn');
-const mapCardsEl = byId('map-cards');
-const carCardsEl = byId('car-cards');
-const paintSwatchesEl = byId('paint-swatches');
-const recordsHeadEl = byId('records-head');
-const recordsListEl = byId('records-list');
-
 function showFinishCard(isNewRecord: boolean): void {
   const mode = RACE_MODES[raceModeId];
   const totalTime = st.done - GO_TIME;
@@ -1493,117 +1360,21 @@ function applyInput(next: number): void {
 
 const press = (bit: number, on: boolean) => applyInput(on ? held | bit : held & ~bit);
 
-const keyMap: Record<string, number> = {
-  ArrowLeft: 1,
-  a: 1,
-  A: 1,
-  ArrowRight: 2,
-  d: 2,
-  D: 2,
-  ArrowUp: 4,
-  w: 4,
-  W: 4,
-  ArrowDown: 8,
-  s: 8,
-  S: 8,
-  Shift: 16,
-  n: 16,
-  N: 16,
-};
-
-window.addEventListener('keydown', (e) => {
-  if (keyMap[e.key] && hubBackdrop.hidden) {
-    e.preventDefault();
-    if (!e.repeat) press(keyMap[e.key], true);
-  } else if (e.key === ' ' && hubBackdrop.hidden) {
-    e.preventDefault();
-    setPlaying(!playing);
-  } else if (e.key === 'Escape' && !hubBackdrop.hidden) {
+bindControls({
+  held: () => held,
+  apply: applyInput,
+  press,
+  menuOpen: () => !hubBackdrop.hidden,
+  closeMenu: () => {
     hubBackdrop.hidden = true;
     setPlaying(true);
-  } else if ((e.key === 'm' || e.key === 'M') && !e.repeat) {
-    toggleAudioMute();
-  } else if ((e.key === 'r' || e.key === 'R') && !e.repeat) {
-    toggleRadio();
-  }
-});
-window.addEventListener('keyup', (e) => {
-  if (keyMap[e.key]) press(keyMap[e.key], false);
+  },
+  togglePause: () => setPlaying(!playing),
+  toggleAudioMute,
+  toggleRadio,
 });
 
-document.querySelectorAll<HTMLButtonElement>('[data-k]').forEach((btn) => {
-  const bit = Number(btn.dataset.k);
-  btn.onpointerdown = (e) => {
-    btn.setPointerCapture(e.pointerId);
-    btn.classList.add('active');
-    press(bit, true);
-  };
-  const release = () => {
-    btn.classList.remove('active');
-    press(bit, false);
-  };
-  btn.onpointerup = btn.onpointercancel = release;
-});
-
-{
-  const pad = byId('stick');
-  const knob = pad.firstElementChild as HTMLElement;
-  let activeId: number | null = null;
-  const move = (e: PointerEvent) => {
-    const r = pad.getBoundingClientRect();
-    const R = r.width / 2;
-    let x = (e.clientX - r.left - R) / R;
-    let y = (e.clientY - r.top - R) / R;
-    const len = Math.max(1, Math.hypot(x, y));
-    x /= len;
-    y /= len;
-    knob.style.transform = `translate(${x * R * 0.6}px, ${y * R * 0.6}px)`;
-    const q = Math.abs(x) < 0.12 ? 0 : Math.round(x * 10);
-    applyInput((held & 31) | (q ? (q + 16) << 5 : 0));
-  };
-  const end = (e: PointerEvent) => {
-    if (e.pointerId !== activeId) return;
-    activeId = null;
-    knob.style.transform = '';
-    applyInput(held & 31);
-  };
-  pad.onpointerdown = (e) => {
-    activeId = e.pointerId;
-    pad.setPointerCapture(activeId);
-    move(e);
-  };
-  pad.onpointermove = (e) => {
-    if (e.pointerId === activeId) move(e);
-  };
-  pad.onpointerup = pad.onpointercancel = end;
-}
-
-// Corner Export .GLB menu
-const exportToggle = byId<HTMLButtonElement>('export-toggle');
-const exportMenu = byId<HTMLDivElement>('export-menu');
-exportToggle.onclick = () => {
-  exportMenu.hidden = !exportMenu.hidden;
-};
-document.querySelectorAll<HTMLButtonElement>('[data-export]').forEach((btn) => {
-  btn.onclick = async () => {
-    const target = btn.dataset.export as ExportTarget;
-    const orig = exportToggle.textContent;
-    exportToggle.textContent = 'Exporting...';
-    try {
-      const filename = await exportProceduralGLB(target);
-      msgEl.textContent = `Downloaded ${filename}`;
-      setTimeout(() => {
-        if (msgEl.textContent === `Downloaded ${filename}`) msgEl.textContent = '';
-      }, 2200);
-    } catch (err) {
-      console.error('GLB export failed', err);
-      msgEl.textContent = 'GLB export failed';
-    } finally {
-      exportToggle.textContent = orig;
-      exportMenu.hidden = true;
-    }
-  };
-});
+bindExportMenu();
 
 window.addEventListener('pointerdown', () => audio.unlock(), { once: true });
 window.addEventListener('keydown', () => audio.unlock(), { once: true });

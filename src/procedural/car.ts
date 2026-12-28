@@ -85,6 +85,14 @@ function addContactShadow(parent: THREE.Object3D, width = 2.75, length = 5.55): 
   const shadow = new THREE.Mesh(geo, mat);
   shadow.position.set(0, 0.032, 0.04);
   parent.add(shadow);
+  // A fainter, longer copy falls away from the sun
+  const cast = new THREE.Mesh(geo, mat.clone());
+  (cast.material as THREE.MeshBasicMaterial).opacity = 0.45;
+  bindTrackUniforms(cast.material as THREE.MeshBasicMaterial);
+  cast.position.set(0.55, 0.028, 0.75);
+  cast.rotation.y = 0.66;
+  cast.scale.set(1.05, 1, 1.15);
+  parent.add(cast);
 }
 
 /**

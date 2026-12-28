@@ -88,6 +88,38 @@ function makeBendableStrip(
   return mesh;
 }
 
+// Grass tufts and pebbles along both verges, on their own seed so the layout stays the same
+function addGroundDetail(
+  geometries: Record<string, THREE.BufferGeometry>,
+  put: (shape: string, color: string, x: number, y: number, d: number, sx: number, sy: number, sz: number, ry?: number) => void
+): void {
+  const keys = Object.keys(geometries);
+  const theme = keys.includes('palm0') ? 'coast' : keys.some((k) => k.startsWith('snow')) ? 'alpine' : 'canyon';
+  // Per side [pebble from, to, pebble height, tuft from, to, ground height], matching each world's strips
+  const verge = {
+    coast: [[7.3, 8.6, -0.04, 16, 20, -0.12], [8, 11, -0.56, 8, 13, -0.56]],
+    canyon: [[6.5, 8.4, -0.02, 8.8, 12.8, -0.16], [6.5, 8.4, -0.02, 8.8, 12.8, -0.16]],
+    alpine: [[5.3, 6.1, -0.01, 6.4, 10.4, -0.12], [5.3, 6.1, -0.01, 6.4, 10.4, -0.12]],
+  }[theme];
+  const [tufts, stones] = {
+    coast: [['#7f9a46', '#b0a558'], ['#8f877a', '#cdbb94']],
+    canyon: [['#a8904f', '#7d7a43'], ['#9c5c3e', '#c08a62']],
+    alpine: [['#5f7355', '#8c9678'], ['#7c828a', '#dfe6ee']],
+  }[theme];
+  geometries.tuft = new THREE.ConeGeometry(0.5, 1, 3);
+  geometries.pebble = new THREE.DodecahedronGeometry(0.5, 0);
+  const rand = createSeededRandom(555);
+  for (let d = -20; d < 3850; d += 0.9) {
+    for (const [i, s] of [-1, 1].entries()) {
+      const [from, to, py, tuftFrom, tuftTo, ground] = verge[i];
+      const p = rand(0.07, 0.22);
+      put('pebble', stones[rand(0, 1) < 0.5 ? 0 : 1], s * rand(from, to), py + p * 0.2, d + rand(0, 0.9), p, p * 0.6, p, rand(0, 3));
+      const h = rand(0.18, 0.6);
+      put('tuft', tufts[rand(0, 1) < 0.5 ? 0 : 1], s * rand(tuftFrom, tuftTo), ground + h * 0.5, d + rand(0, 0.9), rand(0.14, 0.34), h, rand(0.14, 0.34), rand(0, 3));
+    }
+  }
+}
+
 function buildInstancedTrack(
   geometries: Record<string, THREE.BufferGeometry>,
   builder: (
@@ -127,9 +159,14 @@ function buildInstancedTrack(
       buckets.set(key, list);
     }
     list.push({ x, y, z: -d, sx, sy, sz, ry, rz });
+    // Trees, cacti and rocks also throw a long shadow away from the sun
+    if (shape === 'shadow' && sx < 6 && ry === 0) {
+      put('shadow', color, x + sx * 0.5, y + 0.004, d - sz * 0.65, sx * 0.8, 1, sz * 2.3, 0.66);
+    }
   };
 
   builder(put);
+  addGroundDetail(geometries, put);
 
   const chunks: Chunk[] = [];
   const dummy = new THREE.Object3D();

@@ -822,3 +822,9 @@ input[type='range'] {
     bottom: calc(146px + env(safe-area-inset-bottom, 0px));
   }
 }
+
+/* GLB export is hidden for now; the code stays in ui/exportMenu.ts */
+#export-toggle,
+#export-menu {
+  display: none !important;
+}
