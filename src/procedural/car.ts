@@ -20,6 +20,9 @@ export interface CarRig {
   headMaterials: THREE.MeshStandardMaterial[];
   policeBars: THREE.MeshStandardMaterial[];
   exhaustZ?: number;
+  exhaustOffsets?: Array<[number, number]>;
+  wheelRadius?: number;
+  wheelSpinSign?: number;
   setPaint: (hex: string) => void;
 }
 

@@ -81,6 +81,23 @@ const ENGINE_PROFILES: Record<CarId, EngineProfile> = {
     drive: 22,
     bovStrength: 1.0,
   },
+  // Smooth 1990s JDM inline-6 twin-turbo screamer
+  raijin: {
+    baseFreq: 62,
+    maxFreq: 205,
+    osc1Type: 'sawtooth',
+    osc2Type: 'sawtooth',
+    osc2Ratio: 1.5, // silky I6 fifth harmonic
+    subGain: 0.32,
+    lopeRate: 0,
+    lopeDepth: 0,
+    filterBase: 300,
+    filterPeak: 1920,
+    filterQ: 2.5,
+    turboGain: 0.056,
+    drive: 20,
+    bovStrength: 0.95,
+  },
 };
 
 function makeDistortionCurve(amount: number): Float32Array<ArrayBuffer> {

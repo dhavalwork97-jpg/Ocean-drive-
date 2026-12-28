@@ -36,6 +36,7 @@ import {
   createGpuSpraySystem,
 } from './particles';
 import { createDetailedCar, createTrafficVehicle, type CarRig } from './procedural/car';
+import { buildRaijinCarRig, loadRaijinPrototype } from './procedural/raijinCar';
 import { createCanyonWorld, createCoastalWorld, createMountainWorld } from './procedural/world';
 import {
   applyWetRoadShader,
@@ -341,20 +342,85 @@ for (const x of [-0.56, -0.40, 0.40, 0.56]) {
 const gpuSparks = createGpuSparkSystem(280);
 scene.add(gpuSparks.points);
 
-function rebuildPlayerCar(): void {
-  if (playerCar) playerGroup.remove(playerCar.root);
-  const spec = CAR_SPECS[carId];
-  playerCar = createDetailedCar({
-    carId,
-    paintHex,
-    livery: carId === 'wedge' && paintHex.toLowerCase() === '#f7f8f5',
-    accentHex: spec.accentHex,
-    withWing: true,
+const DEFAULT_EXHAUST_OFFSETS: Array<[number, number]> = [
+  [-0.56, 0.425],
+  [-0.40, 0.425],
+  [0.40, 0.425],
+  [0.56, 0.425],
+];
+
+let shownMode: WeatherMode | '' = '';
+let raijinProto: THREE.Group | null = null;
+let rebuildSeq = 0;
+
+function syncExhaustLayout(rig: CarRig): void {
+  const ez = rig.exhaustZ ?? 2.46;
+  const offsets = rig.exhaustOffsets ?? DEFAULT_EXHAUST_OFFSETS;
+  flames.forEach((f, idx) => {
+    const pipeIdx = Math.floor(idx / 2);
+    const active = pipeIdx < offsets.length;
+    f.userData.enabled = active;
+    if (active) {
+      f.position.set(offsets[pipeIdx][0], offsets[pipeIdx][1], ez);
+    } else {
+      f.visible = false;
+    }
   });
+  heatPuffs.forEach((hp, idx) => {
+    if (offsets.length === 2) {
+      hp.userData.enabled = idx === 0;
+      hp.position.set((offsets[0][0] + offsets[1][0]) * 0.5, offsets[0][1] + 0.02, ez + 0.24);
+      if (idx > 0) hp.visible = false;
+    } else {
+      hp.userData.enabled = true;
+      hp.position.set(idx === 0 ? -0.48 : 0.48, 0.44, ez + 0.24);
+    }
+  });
+}
+
+function mountPlayerRig(rig: CarRig): void {
+  if (playerCar) playerGroup.remove(playerCar.root);
+  playerCar = rig;
   playerGroup.add(playerCar.root);
-  const ez = playerCar.exhaustZ ?? 2.46;
-  flames.forEach((f) => (f.position.z = ez));
-  heatPuffs.forEach((hp) => (hp.position.z = ez + 0.24));
+  syncExhaustLayout(playerCar);
+}
+
+function rebuildPlayerCar(): void {
+  const seq = ++rebuildSeq;
+  const spec = CAR_SPECS[carId];
+  if (carId === 'raijin') {
+    if (raijinProto) {
+      mountPlayerRig(buildRaijinCarRig(raijinProto, paintHex));
+      shownMode = '';
+      return;
+    }
+    // Mount lightweight placeholder until the 2.5 MB GLB finishes loading
+    mountPlayerRig(
+      createDetailedCar({ carId: 'wedge', paintHex, accentHex: spec.accentHex, withWing: true })
+    );
+    loadRaijinPrototype()
+      .then((proto) => {
+        raijinProto = proto;
+        if (seq === rebuildSeq && carId === 'raijin') {
+          mountPlayerRig(buildRaijinCarRig(proto, paintHex));
+          shownMode = '';
+        }
+      })
+      .catch((err) => {
+        console.error('Failed to load Raijin S92 GLB:', err);
+      });
+    return;
+  }
+  mountPlayerRig(
+    createDetailedCar({
+      carId,
+      paintHex,
+      livery: carId === 'wedge' && paintHex.toLowerCase() === '#f7f8f5',
+      accentHex: spec.accentHex,
+      withWing: true,
+    })
+  );
+  shownMode = '';
 }
 rebuildPlayerCar();
 
@@ -444,7 +510,6 @@ let st: SimState = createFreshState();
 let time = 0;
 let playing = true;
 let held = 0;
-let shownMode: WeatherMode | '' = '';
 let finishShown = false;
 let bestTime = loadLeaderboard(trk, raceModeId)[0]?.time ?? 0;
 
@@ -524,21 +589,22 @@ function updateCarEffects(): void {
   flameUniforms.uBoost.value = boostAmt;
   flames.forEach((f, idx) => {
     const flick = 0.8 + 0.2 * Math.sin(time * 83 + idx * 2.4) * Math.sin(time * 47 + idx);
-    f.visible = burn > 0.02;
+    f.visible = f.userData.enabled !== false && burn > 0.02;
     f.scale.set(
       f.userData.w * (st.boosting ? 1.32 : 1),
       f.userData.w * (st.boosting ? 1.32 : 1),
       f.userData.len * flick * (0.28 + burn)
     );
   });
-  // Subtle undulating heat-haze shimmer behind quad tailpipes
+  // Subtle undulating heat-haze shimmer behind tailpipes
   heatMat.opacity = burn > 0.08 ? Math.min(0.16, burn * 0.095) : 0;
   heatMat.color.set(st.boosting ? '#a8e8ff' : '#ffe2b8');
   heatPuffs.forEach((hp, idx) => {
     const wave = Math.sin(time * 28 + idx * 2.1);
-    hp.visible = burn > 0.08;
+    hp.visible = hp.userData.enabled !== false && burn > 0.08;
     hp.scale.set(1.0 + 0.16 * wave, 0.92 + 0.18 * Math.cos(time * 34 + idx), 1);
-    hp.position.y = 0.44 + 0.03 * Math.abs(wave);
+    const baseY = playerCar?.exhaustOffsets ? playerCar.exhaustOffsets[0][1] + 0.02 : 0.44;
+    hp.position.y = baseY + 0.03 * Math.abs(wave);
   });
 }
 
@@ -935,7 +1001,8 @@ function draw(): void {
   playerGroup.position.set(st.x, 0, -st.d);
   playerGroup.rotation.order = 'YXZ';
   playerGroup.rotation.set(st.pitch, -st.heading, st.roll);
-  playerCar.wheels.forEach((w) => (w.rotation.x = -st.d / 0.41));
+  const wheelRot = (playerCar.wheelSpinSign ?? 1) * (-st.d / (playerCar.wheelRadius ?? 0.41));
+  playerCar.wheels.forEach((w) => (w.rotation.x = wheelRot));
   const speedRatio = Math.min(1, st.v / 55);
   const wheelAngle = st.steer * (0.46 + (0.16 - 0.46) * Math.pow(speedRatio, 0.72));
   playerCar.frontPivots.forEach((p) => (p.rotation.y = -wheelAngle));
@@ -1086,6 +1153,14 @@ function renderCarCards(): void {
     `;
     card.onclick = () => {
       carId = id;
+      if (id === 'raijin') {
+        paintHex = CAR_SPECS.raijin.defaultPaint;
+        try {
+          localStorage.setItem('od-paint', paintHex);
+        } catch {
+          // ignore
+        }
+      }
       try {
         localStorage.setItem('od-car', carId);
       } catch {
@@ -1111,7 +1186,11 @@ function renderCarCards(): void {
       } catch {
         // ignore
       }
-      rebuildPlayerCar();
+      if (carId === 'raijin' && raijinProto) {
+        playerCar.setPaint(paintHex);
+      } else {
+        rebuildPlayerCar();
+      }
       renderCarCards();
     };
     paintSwatchesEl.appendChild(btn);

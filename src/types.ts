@@ -1,7 +1,7 @@
 export type TrackId = 'sweeper' | 'twisty' | 'mountain';
 export type WeatherMode = 'clear' | 'rain' | 'night';
 export type RaceMode = 'sprint' | 'laps';
-export type CarId = 'wedge' | 'muscle' | 'rally';
+export type CarId = 'wedge' | 'muscle' | 'rally' | 'raijin';
 export type QualityLevel = 'low' | 'balanced' | 'ultra';
 export type ToneMapMode = 'aces' | 'agx' | 'uncharted2';
 export type TrafficKind = 'coupe' | 'suv' | 'truck';

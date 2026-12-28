@@ -144,10 +144,25 @@ export const CAR_SPECS: Record<CarId, CarSpec> = {
     defaultPaint: '#2a9d8f',
     accentHex: '#ff4f87',
   },
+  raijin: {
+    id: 'raijin',
+    name: 'Raijin S92',
+    tagline: '1992 JDM twin-turbo coupe (Kurogane Motors GLB).',
+    accelMult: 1.07,
+    topDragMult: 0.92,
+    gripMult: 1.12,
+    nitroChargeMult: 1.16,
+    speedStat: 9,
+    gripStat: 9,
+    nitroStat: 8,
+    defaultPaint: '#2f4558',
+    accentHex: '#e63946',
+  },
 };
 
 export const PAINT_SWATCHES: Array<{ name: string; hex: string }> = [
   { name: 'Pearl White', hex: '#f7f8f5' },
+  { name: 'Midnight Titanium', hex: '#2f4558' },
   { name: 'Miami Pink', hex: '#ff4f87' },
   { name: 'Sunset Gold', hex: '#ffd23f' },
   { name: 'Lagoon Teal', hex: '#19d4c4' },
