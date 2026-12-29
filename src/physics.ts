@@ -51,6 +51,10 @@ export function createFreshState(): SimState {
     driftTurboTimer: 0,
     driftCharge: 0,
     wasDrifting: false,
+    drift: 0,
+    driftTime: 0,
+    neutralTime: 0,
+    brakeHeld: false,
     drafting: 0,
     lastPadIdx: -1,
     nearMisses: 0,
@@ -308,6 +312,28 @@ export function stepSimulation(s: SimState, i: number, ctx: SimulationContext): 
     s.eventSound = 'boost';
   }
 
+  // Brake-tap drift: tap brake while steering to start; centre or counter-steer to finish
+  const stickQ = k >> 5;
+  const steerIn = stickQ ? (stickQ - 16) / 10 : (k & 2 ? 1 : 0) - (k & 1 ? 1 : 0);
+  const brakeDown = Boolean(k & 8);
+  if (ctx.driven && brakeDown && !s.brakeHeld && !s.drift && Math.abs(steerIn) > 0.3 && s.v > 22) {
+    s.drift = Math.sign(steerIn);
+    s.driftTime = 0;
+    s.neutralTime = 0;
+  }
+  s.brakeHeld = brakeDown;
+  if (s.drift) {
+    s.driftTime += DT;
+    s.neutralTime = steerIn * s.drift < 0.15 ? s.neutralTime + DT : 0;
+    const braking = brakeDown && s.driftTime > 0.35; // holding the brake means "slow down"
+    if (braking || s.neutralTime > 0.15 || s.v < 20 || s.driftTime > 2.5) {
+      s.drift = 0;
+      // point the car the way it is moving, so it does not snap sideways on exit
+      s.heading = Math.asin(Math.max(-0.3, Math.min(0.3, s.vx / Math.max(10, s.v))));
+      s.yawRate = 0;
+    }
+  }
+
   const boostAccel = s.padBoostTimer > 0 ? 18 : s.driftTurboTimer > 0 ? 14 : wantNitro ? 13 : 0;
   const draftAccel = s.drafting * 4.8;
   const dragCoeff = (s.boosting ? 0.0022 : 0.0034) * ctx.carSpec.topDragMult;
@@ -316,7 +342,7 @@ export function stepSimulation(s: SimState, i: number, ctx: SimulationContext): 
     (k & 4 ? baseAccel : 0) +
     boostAccel +
     draftAccel -
-    (k & 8 ? 26 : 0) -
+    (k & 8 ? (s.drift ? 6 : 26) : 0) -
     (t < GO_TIME ? 0 : 1.4) -
     s.v * s.v * dragCoeff;
   s.v = Math.max(0, s.v + acc * DT);
@@ -396,15 +422,25 @@ export function stepSimulation(s: SimState, i: number, ctx: SimulationContext): 
   const latTireAccel = (FyF * Math.cos(delta) + FyR) * rollFactor;
   // Couple heading direction into road lateral velocity
   const headingForce = (s.v * Math.sin(s.heading) - s.vx) * 2.4;
+  const vxBefore = s.vx;
   s.vx += (latTireAccel + headingForce - bendAccel) * DT;
   // Gentle low-speed lateral damping so car doesn't creep when nearly stopped
   if (s.v < 3.0) s.vx *= Math.max(0, 1 - 6.0 * DT);
+  if (s.drift) {
+    // Scripted slide: the car hangs its tail out while the stick sets how far it moves across
+    const push = Math.max(0, steerIn * s.drift);
+    s.vx = vxBefore + (s.drift * (0.8 + 2.2 * push) - vxBefore) * Math.min(1, 9 * DT);
+    s.heading += (s.drift * 0.3 - s.heading) * Math.min(1, 10 * DT);
+    s.yawRate = 0;
+    // never carry the slide into the guardrail
+    if (Math.abs(s.x) > bounds.wallX - 1.4 && s.vx * s.x > 0) s.vx = 0;
+  }
   s.x += s.vx * DT;
 
   // Slip magnitude for skid marks, drift smoke, and drift-turbo charging
   const slipRatio = Math.abs(alphaR) * 3.1 + (brakingNow && Math.abs(s.heading) > 0.08 ? 0.35 : 0);
   const targetSlide = slipRatio > 0.25 && s.v > 14 ? Math.sign(s.heading || s.vx || s.steer) * Math.min(1.6, slipRatio) : 0;
-  s.slide += (targetSlide - s.slide) * 7 * DT;
+  s.slide += ((s.drift || targetSlide) - s.slide) * 7 * DT;
 
   // Tire scrub drag during hard cornering / shoulder gravel
   const cornerDrag = Math.abs(s.slide) * 1.7 + (onShoulder ? 2.4 : 0);

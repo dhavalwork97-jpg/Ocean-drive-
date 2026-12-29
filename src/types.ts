@@ -110,6 +110,11 @@ export interface SimState {
   driftTurboTimer: number;
   driftCharge: number; // 0..1
   wasDrifting: boolean;
+  /** Brake-tap drift direction: -1 left, 0 none, 1 right */
+  drift: number;
+  driftTime: number;
+  neutralTime: number;
+  brakeHeld: boolean;
   drafting: number; // 0..1
   lastPadIdx: number;
   nearMisses: number;
