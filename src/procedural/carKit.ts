@@ -32,9 +32,9 @@ const std = (p: THREE.MeshStandardMaterialParameters) => {
   return m;
 };
 const shared = {
-  Glass: std({ color: '#0b1520', metalness: 0.9, roughness: 0.05, envMapIntensity: 1.8 }),
-  Trim: std({ color: '#2a2d33', metalness: 0.35, roughness: 0.38, normalMap: weave }),
-  Rubber: std({ color: '#111214', metalness: 0, roughness: 0.92 }),
+  Glass: std({ color: '#0b1520', metalness: 0.6, roughness: 0.05, transparent: true, opacity: 0.62, envMapIntensity: 1.8 }),
+  Trim: std({ color: '#2a2d33', metalness: 0.35, roughness: 0.55, normalMap: weave }),
+  Rubber: std({ color: '#111214', metalness: 0, roughness: 0.85 }),
   Alloy: std({ color: '#c3c9d1', metalness: 1, roughness: 0.28, envMapIntensity: 1.4 }),
   Chrome: std({ color: '#f2f4f7', metalness: 1, roughness: 0.07, envMapIntensity: 1.6 }),
 };
