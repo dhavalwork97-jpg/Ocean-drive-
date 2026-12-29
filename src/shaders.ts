@@ -313,6 +313,14 @@ void main() {
   } else if (uM < 1.5) {
     float n = fbm(uv * 1.1 + driftA * 1.65) * 0.72 + fbm(uv * 2.2 + driftB * 1.4) * 0.28;
     c = mix(vec3(0.32, 0.37, 0.42), vec3(0.11, 0.14, 0.18), pow(h, 0.42)) * (0.58 + n * n * 1.6);
+  } else if (uM > 2.5) {
+    vec3 sd = normalize(vec3(-0.22, 0.09, -1.0));
+    float s = max(dot(d, sd), 0.0);
+    c = mix(vec3(1.0, 0.50, 0.26), vec3(0.62, 0.27, 0.45), smoothstep(0.0, 0.25, h));
+    c = mix(c, vec3(0.10, 0.11, 0.32), smoothstep(0.2, 0.75, h));
+    c += uSunK * (vec3(9.0, 4.5, 1.6) * smoothstep(0.9988, 0.9995, s) + vec3(0.8, 0.32, 0.08) * pow(s, 40.0));
+    float cl = smoothstep(0.52, 0.82, fbm(uv * vec2(0.7, 2.0) + driftA)) * smoothstep(0.02, 0.18, h);
+    c = mix(c, mix(vec3(0.45, 0.18, 0.34), vec3(1.0, 0.55, 0.36), pow(s, 3.0)), cl * 0.75);
   } else {
     c = mix(vec3(0.025, 0.032, 0.075), vec3(0.004, 0.006, 0.018), pow(h, 0.5));
     float cl = smoothstep(0.46, 0.8, fbm(uv * 1.2 + driftA * 0.9));

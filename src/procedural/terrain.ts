@@ -83,8 +83,8 @@ export function createTerrainRidge(opts: {
     if (palette === 'alpine') {
       if (t < 0.14) tmp.copy(cGrass);
       else if (t < 0.42) tmp.copy(cGrass).lerp(cScrub, (t - 0.14) / 0.28);
-      else if (t < 0.72) tmp.copy(cScrub).lerp(cRock, (t - 0.42) / 0.30);
-      else tmp.copy(cRock).lerp(cSnow, Math.min(1, (t - 0.72) / 0.22));
+      else if (t < 0.6) tmp.copy(cScrub).lerp(cRock, (t - 0.42) / 0.18);
+      else tmp.copy(cRock).lerp(cSnow, Math.min(1, (t - 0.6) / 0.18));
       if (avgNy < 0.68) tmp.lerp(cRock, 0.55);
     } else if (palette === 'canyon') {
       // Horizontal sedimentary strata bands + warm mesa tops

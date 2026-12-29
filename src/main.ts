@@ -1,3 +1,6 @@
+import { dressCar } from './procedural/carKit';
+import { addWorldKit, updateWorldKit } from './procedural/worldKit';
+import { addCoastProps, updateCoastProps } from './procedural/coastProps';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -183,6 +186,7 @@ scene.add(roadMesh);
 
 // Worlds (Ocean Coast, Sunset Canyon, Alpine Pass)
 const coastalWorld = createCoastalWorld(boostPads);
+addCoastProps(coastalWorld);
 const canyonWorld = createCanyonWorld(boostPads);
 const mountainWorld = createMountainWorld(boostPads);
 coastalWorld.rebuildGates(RACE_MODES[raceModeId]);
@@ -343,11 +347,14 @@ let currentGhostRun: GhostSample[] = [];
 let lastGhostSampleIdx = -1;
 
 // Rival cars (mixed silhouettes!)
-const rivals = RIVAL_DEFS.map((def) => {
+const rivals = RIVAL_DEFS.map((def, i) => {
   const rig = createDetailedCar({ carId: def.carId, paintHex: def.c, accentHex: '#15181e', withWing: true });
+  dressCar(rig, `R${i}`);
   scene.add(rig.root);
   return { def, rig };
 });
+
+addWorldKit(coastalWorld, canyonWorld, mountainWorld);
 
 // Police cars
 const police = [340, 920, 1520, 2240, 2980].map((d) => {
@@ -372,6 +379,7 @@ const poolMat = new THREE.MeshBasicMaterial({
 bindTrackUniforms(poolMat);
 const oncoming = oncomingDefs.map((def) => {
   const rig = createTrafficVehicle(def.kind, def.c);
+  dressCar(rig, def.kind);
   if (def.v < 0) rig.root.rotation.y = Math.PI;
   const beamPool = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 10.5).rotateX(-Math.PI / 2), poolMat);
   beamPool.position.set(0, 0.05, -7.2);
@@ -518,6 +526,8 @@ function updateCarEffects(): void {
   });
 }
 
+const daySunColor = sunLight.color.clone();
+
 function updateWorld(): void {
   const m = modeAt(st.d);
   const look = WEATHER_LOOK[m];
@@ -534,7 +544,10 @@ function updateWorld(): void {
     fogPass.uniforms.uRain.value = look.rain;
     fogPass.uniforms.uGlow.value = look.night * 0.22;
 
-    hemiLight.color.set(look.night > 0.5 ? '#6e84cc' : '#ffffff');
+    const dusk = m === 'sunset';
+    sunLight.color.copy(daySunColor);
+    if (dusk) sunLight.color.set('#ff9a52');
+    hemiLight.color.set(look.night > 0.5 ? '#6e84cc' : dusk ? '#ffc2b0' : '#ffffff');
     hemiLight.groundColor.set(look.night > 0.5 ? '#1a1426' : '#6d6a5c');
     hemiLight.intensity = look.hemiIntensity;
     sunLight.intensity = look.sunIntensity;
@@ -552,8 +565,8 @@ function updateWorld(): void {
     playerCar.headMaterials.forEach((mat) => {
       mat.emissiveIntensity = look.night ? 7.2 : look.rain > 0.5 ? 3.2 : 1.4;
     });
-    const lampIntensity = look.night ? 6.8 : look.rain > 0.5 ? 3.2 : 0.35;
-    const neonIntensity = look.night ? 5.2 : look.rain > 0.5 ? 1.8 : 0.28;
+    const lampIntensity = look.night ? 6.8 : look.rain > 0.5 || dusk ? 3.2 : 0.35;
+    const neonIntensity = look.night ? 5.2 : look.rain > 0.5 || dusk ? 1.8 : 0.28;
     const bbIntensity = look.night ? 1.45 : look.rain > 0.5 ? 0.95 : 0.32;
     coastalWorld.lampMaterials.forEach((mat) => (mat.emissiveIntensity = lampIntensity));
     coastalWorld.neonMaterials.forEach((mat) => (mat.emissiveIntensity = neonIntensity));
@@ -569,8 +582,11 @@ function updateWorld(): void {
   envTimeUniforms.uWindAmp.value = look.rain > 0.5 ? 1.45 : 1.0;
   gpuAmbient.update(time, camera.position, trackParams.theme, look.night);
 
+  updateWorldKit(time);
   if (coastalWorld.group.visible) {
     if (coastalWorld.ocean) {
+      updateCoastProps(time);
+      
       coastalWorld.ocean.update(time, look.oceanColor, look.oceanDeep, look.night);
     }
     if (coastalWorld.lighthouses) {

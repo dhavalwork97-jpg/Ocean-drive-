@@ -227,6 +227,7 @@ function buildInstancedTrack(
     });
     mesh.instanceMatrix.needsUpdate = true;
     mesh.frustumCulled = false;
+    mesh.name = shape;
     group.add(mesh);
     chunks.push({ mesh, n: Number(nStr) });
   }
@@ -247,7 +248,7 @@ function buildGateArch(d: number, halfWidth: number, bannerHex: string, labelHex
   const bannerMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(bannerHex),
     emissive: new THREE.Color(bannerHex),
-    emissiveIntensity: 1.85,
+    emissiveIntensity: 0.55,
     roughness: 0.3,
   });
   bindTrackUniforms(bannerMat);
@@ -393,7 +394,7 @@ export function createCoastalWorld(boostPads: BoostPadDef[]): TrackScenery {
       for (const s of [-1, 1]) {
         put('box', '#ffffff', s * 6.4, 0.02, d, 0.16, 0.02, 3.6);
       }
-      put('box', '#cfc2ae', 8.2, 0.45, d, 0.75, 0.9, 3.9);
+      put('box', '#cfc2ae', 8.2, 0.16, d, 0.5, 0.32, 3.9);
       if (d % 16 === 0) {
         put('box', '#ffda55', 0, 0.02, d, 0.16, 0.02, 4.2);
       }
@@ -462,13 +463,13 @@ export function createCoastalWorld(boostPads: BoostPadDef[]): TrackScenery {
 
     // Beachfront lifeguard towers / cabanas & umbrellas
     for (let d = 48; d < maxD; d += rand(90, 145)) {
-      const cx = rand(14.0, 16.4);
+      const cx = rand(11.6, 13.2);
       put(`cabana${Math.floor(rand(0, 2))}`, '#ffffff', cx, -0.5, d, 1.0, 1.0, 1.0, rand(-0.2, 0.2));
       put('shadow', '#000000', cx, -0.52, d, 5.2, 1, 5.2);
     }
 
     for (let d = 0; d < maxD; d += rand(12, 19)) {
-      const ux = rand(12.6, 17.2);
+      const ux = rand(10.5, 14.0);
       put('cyl', '#f4f4f4', ux, 0.85, d, 0.08, 1.9, 0.08);
       put('cone', roofColors[Math.floor(rand(0, roofColors.length))], ux, 1.95, d, 2.3, 0.6, 2.3);
     }
@@ -559,7 +560,7 @@ export function createCoastalWorld(boostPads: BoostPadDef[]): TrackScenery {
 
   const strips: THREE.Mesh[] = [
     makeBendableStrip(4.6, '#d8c2a8', -9.2, -0.10),
-    makeBendableStrip(16.0, '#edd59f', 15.8, -0.62),
+    makeBendableStrip(7.2, '#edd59f', 11.4, -0.62),
     makeBendableStrip(140.0, '#6a9152', -86, -0.18),
   ];
   strips.forEach((s) => group.add(s));
@@ -905,12 +906,12 @@ export function createMountainWorld(boostPads: BoostPadDef[]): TrackScenery {
           put(
             `snowrock${Math.floor(rand(0, 3))}`,
             '#ffffff',
-            s * rand(7.2, 14.0),
+            s * rand(11.0, 20.0),
             0.25,
             d + rand(-1.5, 1.5),
-            rand(0.6, 1.35),
-            rand(0.55, 1.25),
-            rand(0.6, 1.35),
+            rand(0.45, 0.9),
+            rand(0.4, 0.8),
+            rand(0.45, 0.9),
             rand(0, Math.PI * 2)
           );
         }
@@ -979,7 +980,7 @@ export function createMountainWorld(boostPads: BoostPadDef[]): TrackScenery {
   const strips: THREE.Mesh[] = [
     makeBendableStrip(1.1, '#a89474', -5.65, -0.07),
     makeBendableStrip(1.1, '#a89474', 5.65, -0.07),
-    makeBendableStrip(120, '#304a2d', 0, -0.18),
+    makeBendableStrip(120, '#d5e0e8', 0, -0.18),
   ];
   strips.forEach((s) => group.add(s));
 
@@ -1008,6 +1009,16 @@ export function createMountainWorld(boostPads: BoostPadDef[]): TrackScenery {
   bindTrackUniforms(leftMountains.material as THREE.Material);
   bindTrackUniforms(rightMountains.material as THREE.Material);
   group.add(leftMountains, rightMountains);
+
+  // Distant snow peaks layered behind the near ridges
+  for (const side of [-1, 1] as const) {
+    const peaks = createTerrainRidge({
+      side, width: 140, length: TRACK_LEN, startX: side * 210,
+      maxHeight: 135, alpine: true, palette: 'alpine', segsX: 6, segsZ: 100,
+    });
+    bindTrackUniforms(peaks.material as THREE.Material);
+    group.add(peaks);
+  }
 
   const boostMeshes = buildBoostPadMeshes(boostPads);
   boostMeshes.forEach((m) => group.add(m));

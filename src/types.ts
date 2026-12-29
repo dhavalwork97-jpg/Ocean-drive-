@@ -1,5 +1,5 @@
 export type TrackId = 'sweeper' | 'twisty' | 'mountain';
-export type WeatherMode = 'clear' | 'rain' | 'night';
+export type WeatherMode = 'clear' | 'rain' | 'night' | 'sunset';
 export type RaceMode = 'sprint' | 'laps';
 export type CarId = 'wedge' | 'muscle' | 'rally' | 'raijin';
 export type QualityLevel = 'low' | 'balanced' | 'ultra';

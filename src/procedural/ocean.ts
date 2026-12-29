@@ -58,7 +58,7 @@ diffuseColor.rgb = waterCol;
   };
 
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.set(198, -0.78, -length * 0.5 + 180);
+  mesh.position.set(194, -0.78, -length * 0.5 + 180);
   mesh.frustumCulled = false;
 
   // Animated shoreline foam ribbon
@@ -70,7 +70,7 @@ diffuseColor.rgb = waterCol;
     opacity: 0.58,
   });
   const foam = new THREE.Mesh(foamGeo, foamMat);
-  foam.position.set(19.2, -0.62, -length * 0.5 + 180);
+  foam.position.set(15.2, -0.62, -length * 0.5 + 180);
   foam.frustumCulled = false;
 
   return {
@@ -81,7 +81,7 @@ diffuseColor.rgb = waterCol;
       uniforms.uShallow.value.set(shallowHex);
       uniforms.uDeep.value.set(deepHex);
       uniforms.uNight.value = night;
-      foam.position.x = 19.0 + Math.sin(time * 1.4) * 0.55;
+      foam.position.x = 15.0 + Math.sin(time * 1.4) * 0.55;
       foamMat.opacity = night > 0.5 ? 0.24 : 0.58;
     },
   };

@@ -74,7 +74,7 @@ export const TRACKS: Record<TrackId, TrackParams> = {
     subtitle: 'Rhythmic S-curves, warm coastal hills & technical drift hairpins.',
     difficulty: 'Medium',
     theme: 'canyon',
-    recommendedWx: 'night',
+    recommendedWx: 'sunset',
     curveRating: 4,
     elevRating: 3,
     accentColor: '#ff7a1f',
@@ -179,7 +179,7 @@ export const QUALITY_CONFIGS: Record<
   ultra: { label: 'Ultra', pixelRatio: 1.75, reflections: true, bloom: true },
 };
 
-export const WX_ORDER: WeatherMode[] = ['clear', 'rain', 'night'];
+export const WX_ORDER: WeatherMode[] = ['clear', 'rain', 'night', 'sunset'];
 
 export const WEATHER_LOOK: Record<WeatherMode, WeatherLook> = {
   clear: {
@@ -205,6 +205,18 @@ export const WEATHER_LOOK: Record<WeatherMode, WeatherLook> = {
     night: 0.0,
     oceanColor: '#2d6878',
     oceanDeep: '#183642',
+  },
+  sunset: {
+    sky: '#f0906a',
+    haze: '#e59a7c',
+    density: 0.0022,
+    hemiIntensity: 0.72,
+    sunIntensity: 1.35,
+    wetness: 0.0,
+    rain: 0.0,
+    night: 0.0,
+    oceanColor: '#2b8c9c',
+    oceanDeep: '#233b68',
   },
   night: {
     sky: '#05070f',
