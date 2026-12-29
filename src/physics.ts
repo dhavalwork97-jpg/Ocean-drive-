@@ -18,6 +18,9 @@ function createInitialRivals(): RivalState[] {
     heading: 0,
     braking: false,
     hitAt: -999,
+    wreck: 0,
+    shovedAt: -999,
+    aggro: false,
     done: 0,
   }));
 }
@@ -51,6 +54,7 @@ export function createFreshState(): SimState {
     drafting: 0,
     lastPadIdx: -1,
     nearMisses: 0,
+    takedowns: 0,
     combo: 1,
     comboTimer: 0,
     score: 0,
@@ -115,6 +119,20 @@ function stepRivals(s: SimState, i: number, t: number, ctx: SimulationContext): 
     const rv = s.rivals[idx];
     const def = RIVAL_DEFS[idx];
 
+    if (rv.wreck > 0) {
+      rv.wreck = Math.max(0, rv.wreck - DT);
+      rv.aggro = false;
+      rv.braking = true;
+      rv.v = Math.max(8, rv.v - 28 * DT);
+      rv.d += rv.v * DT;
+      rv.x = Math.max(-bounds.rivalClamp, Math.min(bounds.rivalClamp, rv.x + rv.vx * DT));
+      rv.vx *= 1 - 2 * DT;
+      rv.heading = rv.wreck * Math.PI * 2; // two full spins, ending straight
+      rv.targetX = rv.x;
+      if (!rv.done && rv.d >= ctx.mode.totalDistance) rv.done = t;
+      continue;
+    }
+
     // Check traffic & other rivals ahead for lane dodging and braking
     const isBlocked = (laneX: number, lookAhead: number) => {
       for (const c of ctx.oncoming) {
@@ -134,9 +152,33 @@ function stepRivals(s: SimState, i: number, t: number, ctx: SimulationContext): 
 
     const preferredX = def.x + 0.55 * Math.sin(Math.max(0, t - GO_TIME) * def.f);
     let desiredX = preferredX;
+    // Personality: where this driver wants to be, and any extra pace
+    const lead = rv.d - s.d; // > 0 means the rival is ahead of the player
+    const calm = i - rv.hitAt < 320; // back off for a while after contact
+    let surge = 0;
+    rv.aggro = false;
+    if (!s.done && !rv.done && !calm) {
+      if (def.style === 'blocker' && lead > 5 && lead < 30) {
+        desiredX = s.x;
+        rv.aggro = true;
+      } else if (def.style === 'rammer' && Math.abs(lead) < 5) {
+        desiredX = s.x;
+        rv.aggro = true;
+      } else if (def.style === 'drafter' && lead < -4 && lead > -35) {
+        desiredX = lead > -12 ? s.x + (s.x > 0 ? -3 : 3) : s.x;
+        surge = lead > -12 ? 7 : 2;
+        rv.aggro = lead > -12;
+      }
+    }
+    if (def.style === 'daredevil' && Math.sin(t * 0.7) > 0.55) {
+      surge = 9;
+      rv.aggro = true;
+    }
+    if (def.style === 'pro') surge = 1;
+    const reckless = def.style === 'daredevil' && rv.aggro;
     let boxedIn = false;
 
-    if (isBlocked(rv.x, 42)) {
+    if (isBlocked(rv.x, reckless ? 18 : 42)) {
       const open = candidates.find((cx) => !isBlocked(cx, 38));
       if (open !== undefined) {
         desiredX = open;
@@ -154,7 +196,7 @@ function stepRivals(s: SimState, i: number, t: number, ctx: SimulationContext): 
     // Gentle rubber-banding keeps Sprint & 2 Laps exciting right to the line
     const gapToPlayer = s.d - rv.d; // > 0 means rival is behind player
     const rubberBand = rv.done ? 0 : Math.max(-4.5, Math.min(6.5, gapToPlayer * 0.065));
-    const targetSpeed = (boxedIn ? 18 : def.v * ctx.pace) + rubberBand;
+    const targetSpeed = (boxedIn ? 18 : def.v * ctx.pace + surge) + rubberBand;
     const curvBrake = Math.abs(ctx.curvature(rv.d + 18)) * rv.v * rv.v > 12;
     rv.braking = boxedIn || curvBrake || rv.v > targetSpeed + 4.0;
 
@@ -172,6 +214,7 @@ function stepRivals(s: SimState, i: number, t: number, ctx: SimulationContext): 
         rv.v *= c.v < 0 ? 0.42 : 0.68;
         rv.vx = dx > 0 ? -5.5 : 5.5;
         rv.braking = true;
+        if (i - rv.shovedAt < 200) takedown(s, rv, def.name, ctx);
         s.impacts.push({ x: (rv.x + cx) * 0.5, d: rv.d + rel * 0.5, intensity: c.v < 0 ? 1.0 : 0.65 });
       }
     }
@@ -180,6 +223,19 @@ function stepRivals(s: SimState, i: number, t: number, ctx: SimulationContext): 
       rv.done = t;
     }
   }
+}
+
+function takedown(s: SimState, rv: RivalState, name: string, ctx: SimulationContext): void {
+  rv.wreck = 2;
+  rv.shovedAt = -999;
+  s.takedowns++;
+  s.nitro = Math.min(100, s.nitro + 40 * ctx.carSpec.nitroChargeMult);
+  s.combo = Math.min(8, s.combo + 1);
+  s.comboTimer = 4.5;
+  const pts = 500 * s.combo;
+  s.score += pts;
+  s.hitStopTimer = 0.18;
+  triggerEvent(s, `TAKEDOWN ${name.toUpperCase()}! +${pts}`, 'hit', 1.6);
 }
 
 function triggerEvent(
@@ -423,22 +479,31 @@ export function stepSimulation(s: SimState, i: number, ctx: SimulationContext): 
   }
 
   // Live Rival collisions & Near-Misses
-  for (const rv of s.rivals) {
+  for (const [idx, rv] of s.rivals.entries()) {
+    if (rv.wreck > 0) continue;
     const rel = rv.d - s.d;
     const dx = rv.x - s.x;
     if (i - s.hitAt > 110 && Math.abs(dx) < 1.95 && Math.abs(rel) < 4.3) {
       s.hitAt = i;
       rv.hitAt = i;
-      s.v *= rel > 0 ? 0.64 : 0.92;
-      rv.v *= rel > 0 ? 1.06 : 0.72;
+      rv.shovedAt = i;
       const push = dx > 0 ? -5.2 : 5.2;
-      s.vx = push;
-      rv.vx = -push * 0.85;
-      s.combo = 1;
-      s.comboTimer = 0;
-      s.hitStopTimer = 0.045;
       s.impacts.push({ x: (s.x + rv.x) * 0.5, d: s.d + rel * 0.5, intensity: 0.95 });
-      triggerEvent(s, 'CONTACT!', 'hit', 0.9);
+      if (s.boosting && s.v >= rv.v) {
+        // Nitro ram: the rival spins out and the player keeps their speed
+        s.v *= 0.95;
+        rv.vx = -push * 1.3;
+        takedown(s, rv, RIVAL_DEFS[idx].name, ctx);
+      } else {
+        s.v *= rel > 0 ? 0.64 : 0.92;
+        rv.v *= rel > 0 ? 1.06 : 0.72;
+        s.vx = push;
+        rv.vx = -push * 0.85;
+        s.combo = 1;
+        s.comboTimer = 0;
+        s.hitStopTimer = 0.045;
+        triggerEvent(s, 'CONTACT!', 'hit', 0.9);
+      }
     } else if (
       s.v > 24 &&
       i - s.lastNearMissAt > 90 &&

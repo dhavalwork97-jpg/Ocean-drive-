@@ -221,11 +221,11 @@ export const WEATHER_LOOK: Record<WeatherMode, WeatherLook> = {
 };
 
 export const RIVAL_DEFS: RivalDef[] = [
-  { x: 1.2, d0: 40, v: 43.0, tau: 3.0, c: '#e63946', f: 0.35, carId: 'muscle' },
-  { x: 0.4, d0: 32, v: 45.0, tau: 3.2, c: '#f4d35e', f: 0.42, carId: 'wedge' },
-  { x: 3.3, d0: 24, v: 46.5, tau: 3.4, c: '#2a9d8f', f: 0.49, carId: 'rally' },
-  { x: 0.4, d0: 16, v: 47.5, tau: 3.6, c: '#b44dff', f: 0.56, carId: 'wedge' },
-  { x: 1.2, d0: 8, v: 48.5, tau: 3.8, c: '#457b9d', f: 0.63, carId: 'muscle' },
+  { x: 1.2, d0: 40, v: 43.0, tau: 3.0, c: '#e63946', name: 'Bruno', style: 'rammer', f: 0.35, carId: 'muscle' },
+  { x: 0.4, d0: 32, v: 45.0, tau: 3.2, c: '#f4d35e', name: 'Sunny', style: 'daredevil', f: 0.42, carId: 'wedge' },
+  { x: 3.3, d0: 24, v: 46.5, tau: 3.4, c: '#2a9d8f', name: 'Mako', style: 'drafter', f: 0.49, carId: 'rally' },
+  { x: 0.4, d0: 16, v: 47.5, tau: 3.6, c: '#b44dff', name: 'Vex', style: 'blocker', f: 0.56, carId: 'wedge' },
+  { x: 1.2, d0: 8, v: 48.5, tau: 3.8, c: '#457b9d', name: 'Ace', style: 'pro', f: 0.63, carId: 'muscle' },
 ];
 
 export function makeCurvature(track: TrackParams): (d: number) => number {

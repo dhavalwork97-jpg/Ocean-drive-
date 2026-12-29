@@ -73,6 +73,9 @@ export interface RivalState {
   braking: boolean;
   hitAt: number;
   done: number;
+  wreck: number;
+  shovedAt: number;
+  aggro: boolean;
 }
 
 export interface ImpactEvent {
@@ -110,6 +113,7 @@ export interface SimState {
   drafting: number; // 0..1
   lastPadIdx: number;
   nearMisses: number;
+  takedowns: number;
   combo: number;
   comboTimer: number;
   score: number;
@@ -137,6 +141,8 @@ export interface RivalDef {
   c: string;
   f: number;
   carId: CarId;
+  name: string;
+  style: 'blocker' | 'rammer' | 'drafter' | 'daredevil' | 'pro';
 }
 
 export interface OncomingDef {

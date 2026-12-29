@@ -5,6 +5,7 @@ import './style.css';
 import { bindExportMenu } from './ui/exportMenu';
 import { bindControls } from './input';
 import { createExhaust } from './effects/exhaust';
+import { applyWear } from './effects/wear';
 import { byId, scoreEl, msgEl, comboBadgeEl, draftBadgeEl, spdEl, timeEl, seekEl, playBtn, modeSelect, trkSelect, wxSelect, resetBtn, muteBtn, radioBtn, nitroFillEl, modeBadgeEl, progressPctEl, progressFillEl, playerPipEl, finishCardEl, finishPlaceEl, finishRecordEl, finishStatsEl, finishRetryBtn, finishSwitchBtn, finishMapsBtn, hubBackdrop, menuOpenBtn, hubCloseBtn, hubRaceBtn, mapCardsEl, carCardsEl, paintSwatchesEl, recordsHeadEl, recordsListEl } from './ui/dom';
 import { GameAudio } from './audio';
 import {
@@ -288,6 +289,7 @@ function syncExhaustLayout(rig: CarRig): void {
 
 function mountPlayerRig(rig: CarRig): void {
   if (playerCar) playerGroup.remove(playerCar.root);
+  applyWear(rig);
   playerCar = rig;
   playerGroup.add(playerCar.root);
   syncExhaustLayout(playerCar);
@@ -786,6 +788,7 @@ function showFinishCard(isNewRecord: boolean): void {
     ['Score', Math.round(st.score).toLocaleString()],
     ['Max Speed', `${Math.round(st.maxSpeed * 2.23694)} mph`],
     ['Near Misses', String(st.nearMisses)],
+    ['Takedowns', String(st.takedowns)],
   ];
   if (mode.id === 'laps' && st.bestLap > 0) {
     rows.push(['Best Lap', `${st.bestLap.toFixed(1)} s`]);
@@ -906,7 +909,7 @@ function draw(): void {
     r.rig.root.position.set(rv.x, 0, -rv.d);
     r.rig.root.rotation.set(0, -rv.heading, 0);
     r.rig.wheels.forEach((w) => (w.rotation.x = -rv.d / 0.41));
-    r.rig.headMaterials.forEach((hm) => (hm.emissiveIntensity = night ? 5.8 : 1.3));
+    r.rig.headMaterials.forEach((hm) => (hm.emissiveIntensity = rv.aggro && Math.sin(time * 28) > 0 ? 12 : night ? 5.8 : 1.3));
     // Light up rival brake lights when dodging or boxed in!
     r.rig.tailMaterials.forEach((tm) => (tm.emissiveIntensity = rv.braking ? 10.5 : night ? 4.8 : 2.8));
   });
