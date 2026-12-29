@@ -1,3 +1,4 @@
+import { batchStatics } from './procedural/batch';
 import { dressCar } from './procedural/carKit';
 import { addWorldKit, updateWorldKit } from './procedural/worldKit';
 import { addCoastProps, updateCoastProps } from './procedural/coastProps';
@@ -356,6 +357,8 @@ const rivals = RIVAL_DEFS.map((def, i) => {
 
 addWorldKit(coastalWorld, canyonWorld, mountainWorld);
 
+[coastalWorld, canyonWorld, mountainWorld].forEach(batchStatics);
+
 // Police cars
 const police = [340, 920, 1520, 2240, 2980].map((d) => {
   const rig = createDetailedCar({ paintHex: '#f4f6f9', accentHex: '#1b263b', isPolice: true, withWing: false });
@@ -681,9 +684,13 @@ const aimVec = new THREE.Vector3();
 let cw = 0;
 let ch = 0;
 
+let reflectionTick = 0;
 function renderReflections(): void {
   const qCfg = QUALITY_CONFIGS[quality];
   if (!qCfg.reflections) return;
+  // The mirror pass redraws the whole scene, so refresh it less often (least when the road is dry)
+  const every = quality === 'ultra' ? 1 : WEATHER_LOOK[modeAt(st.d)].wetness > 0.01 ? 2 : 4;
+  if (reflectionTick++ % every !== 0) return;
   const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   const scale = quality === 'ultra' ? 1 : 0.5;
   const w = Math.max(1, Math.floor(size.x * scale));
@@ -717,14 +724,32 @@ function renderReflections(): void {
   mountainWorld.strips.forEach((s) => (s.visible = true));
 }
 
+let resScale = 1;
+let frameAvg = 16.7;
+let lastFrame = 0;
+let lastScaleChange = 0;
+function adaptResolution(): void {
+  const now = performance.now();
+  if (lastFrame) frameAvg += (Math.min(now - lastFrame, 100) - frameAvg) * 0.05;
+  lastFrame = now;
+  if (now - lastScaleChange < 2000) return;
+  const next = frameAvg > 22 ? Math.max(0.65, resScale - 0.1) : frameAvg < 17.5 ? Math.min(1, resScale + 0.05) : resScale;
+  if (next === resScale) return;
+  resScale = next;
+  lastScaleChange = now;
+  cw = 0; // trigger resize
+}
+
 function renderFrame(): void {
+  adaptResolution();
   const w = window.innerWidth;
   const h = window.innerHeight;
   const qCfg = QUALITY_CONFIGS[quality];
   if (cw !== w || ch !== h) {
     cw = w;
     ch = h;
-    const pr = Math.min(window.devicePixelRatio || 1, qCfg.pixelRatio);
+    const pr = Math.min(window.devicePixelRatio || 1, qCfg.pixelRatio) * resScale;
+    renderer.setPixelRatio(pr);
     composer.setPixelRatio(pr);
     composer.setSize(cw, ch);
     sceneRT.setSize((cw * pr) | 0, (ch * pr) | 0);
@@ -1421,7 +1446,11 @@ function loop(now: number): void {
     if (time >= MAX_TIME) setPlaying(false);
   }
   gpuSparks.update(time);
+  // Draw the car where it is now, not at the last fixed step, to remove judder
+  const simD = st.d;
+  if (playing && st.hitStopTimer <= 0) st.d += st.v * Math.max(0, Math.min(DT, time - st.i * DT));
   draw();
+  st.d = simD;
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);

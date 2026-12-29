@@ -62,12 +62,16 @@ function getContactShadowTexture(): THREE.CanvasTexture {
   c.width = 128;
   c.height = 256;
   const g = c.getContext('2d')!;
-  const grad = g.createRadialGradient(64, 128, 18, 64, 128, 118);
-  grad.addColorStop(0, 'rgba(0,0,0,0.78)');
-  grad.addColorStop(0.55, 'rgba(0,0,0,0.44)');
-  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  g.translate(64, 128);
+  g.scale(1, 2);
+  g.translate(-64, -128);
+  const grad = g.createRadialGradient(64, 128, 0, 64, 128, 64);
+  for (let i = 0; i <= 8; i++) {
+    const t = i / 8;
+    grad.addColorStop(t, `rgba(0,0,0,${(0.85 * (Math.exp(-3.2 * t * t) - Math.exp(-3.2)) / (1 - Math.exp(-3.2))).toFixed(3)})`);
+  }
   g.fillStyle = grad;
-  g.fillRect(0, 0, 128, 256);
+  g.fillRect(0, 64, 128, 128);
   cachedShadowTex = new THREE.CanvasTexture(c);
   return cachedShadowTex;
 }

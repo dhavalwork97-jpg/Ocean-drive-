@@ -37,10 +37,11 @@ export function createEnvContactShadowMaterial(opacity = 0.42): THREE.MeshBasicM
     const c = document.createElement('canvas');
     c.width = c.height = 64;
     const g = c.getContext('2d')!;
-    const grad = g.createRadialGradient(32, 32, 4, 32, 32, 30);
-    grad.addColorStop(0, 'rgba(0,0,0,0.75)');
-    grad.addColorStop(0.55, 'rgba(0,0,0,0.34)');
-    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    const grad = g.createRadialGradient(32, 32, 0, 32, 32, 31);
+  for (let i = 0; i <= 8; i++) {
+    const t = i / 8;
+    grad.addColorStop(t, `rgba(0,0,0,${(0.85 * (Math.exp(-3.2 * t * t) - Math.exp(-3.2)) / (1 - Math.exp(-3.2))).toFixed(3)})`);
+  }
     g.fillStyle = grad;
     g.fillRect(0, 0, 64, 64);
     cachedEnvShadowTex = new THREE.CanvasTexture(c);

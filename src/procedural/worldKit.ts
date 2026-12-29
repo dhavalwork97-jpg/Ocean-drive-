@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { bindTrackUniforms } from '../shaders';
+import { createEnvContactShadowMaterial } from './environment';
 import type { TrackScenery } from './world';
 
 const spin: THREE.Object3D[] = [];
@@ -27,6 +28,16 @@ export function addWorldKit(
       });
     }
 
+    const shadowGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+    const shadowMat = createEnvContactShadowMaterial(0.5);
+    const shade = (obj: THREE.Object3D, w: number, l: number) => {
+      const s = new THREE.Mesh(shadowGeo, shadowMat);
+      s.scale.set(w, 1, l);
+      s.position.y = 0.14;
+      s.frustumCulled = false;
+      obj.add(s);
+    };
+
     const place = (w: TrackScenery, name: string, x: number, y: number, d: number, ry = 0) => {
       const obj = get(name).clone();
       obj.position.set(x, y, -d);
@@ -37,9 +48,11 @@ export function addWorldKit(
     };
     for (let i = 0, d = 130; d < 3800; i++, d += 290) {
       const s = i % 2 ? 1 : -1;
-      spin.push(place(canyon, 'Windmill', s * 15, -0.2, d, -s * 0.3).getObjectByName('Blades')!);
+      const mill = place(canyon, 'Windmill', s * 15, -0.2, d, -s * 0.3);
+      shade(mill, 8, 8);
+      spin.push(mill.getObjectByName('Blades')!);
       balloons.push(place(canyon, 'Balloon', -s * (18 + (i % 3) * 9), 16 + (i % 4) * 3, d + 130));
-      for (let k = 0; k < 3; k++) place(alpine, 'House', s * (15 + (k % 2) * 5), -0.2, d + 60 + k * 9, s > 0 ? Math.PI : 0);
+      for (let k = 0; k < 3; k++) shade(place(alpine, 'House', s * (15 + (k % 2) * 5), -0.2, d + 60 + k * 9, s > 0 ? Math.PI : 0), 9, 10);
     }
     for (const d of [300, 1180, 2250]) cabins.push(place(alpine, 'Cable', 0, 0, d).getObjectByName('Cabin')!);
     for (const d of [1080, 2200]) place(canyon, 'Bridge', 0, 0, d);
